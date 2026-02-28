@@ -286,7 +286,7 @@
       // Authenticated — show personalised splash
       try {
         const [healthRes] = await Promise.all([
-          fetch('/api/health', { headers: { 'Authorization': 'Bearer ' + token } }),
+           fetch('/health', { headers: { 'Authorization': 'Bearer ' + token } }),
           loadStreakLine(token)
         ]);
         if (healthRes.ok) {
