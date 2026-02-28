@@ -1,4 +1,4 @@
-﻿/* ============================================================
+/* ============================================================
    dashboard.js — Mobile-first dashboard controller
    ============================================================ */
 
@@ -105,8 +105,58 @@ function arrayBufferToBase64Url(buffer) {
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
 }
 
+// ---- Service Worker Registration & Auto-Update ----
+async function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.register('/sw.js');
+    console.log('[SW] Registered:', registration.scope);
+    
+    // Check for updates every 5 minutes
+    setInterval(() => registration.update(), 5 * 60 * 1000);
+    
+    // Listen for new service worker waiting to activate
+    registration.addEventListener('updatefound', () => {
+      const newWorker = registration.installing;
+      if (!newWorker) return;
+      
+      newWorker.addEventListener('statechange', () => {
+        if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+          // New version available!
+          console.log('[SW] New version detected');
+          showUpdateNotification(registration);
+        }
+      });
+    });
+    
+    // If there's already a waiting SW, show notification immediately
+    if (registration.waiting) {
+      showUpdateNotification(registration);
+    }
+  } catch (err) {
+    console.warn('[SW] Registration failed:', err);
+  }
+}
+
+function showUpdateNotification(registration) {
+  // Auto-reload after 3 seconds to apply update
+  toast('New version available! Reloading in 3 seconds...', 'info');
+  setTimeout(() => {
+    registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
+    window.location.reload();
+  }, 3000);
+}
+
+// Reload when new service worker takes control
+navigator.serviceWorker?.addEventListener('controllerchange', () => {
+  window.location.reload();
+});
+
 // Kick off push subscription once page is ready
-window.addEventListener('load', () => initPushNotifications());
+window.addEventListener('load', () => {
+  registerServiceWorker();
+  initPushNotifications();
+});
 
 
 // ---- State ----
