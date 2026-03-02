@@ -14,4 +14,6 @@ public interface NotificationRepository extends MongoRepository<Notification, St
     List<Notification> findByUserIdAndReadFalseOrderByCreatedAtDesc(String userId);
 
     long countByUserIdAndReadFalse(String userId);
+
+    void deleteAllByUserId(String userId);
 }

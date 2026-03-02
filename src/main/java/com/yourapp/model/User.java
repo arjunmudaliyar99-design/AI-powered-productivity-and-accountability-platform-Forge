@@ -143,7 +143,7 @@ public class User implements UserDetails {
 
     /** Toggle for in-app (browser) push notifications. */
     @Builder.Default
-    private boolean pushNotificationsEnabled = false;
+    private boolean pushNotificationsEnabled = true;
 
     // ------------------------------------------------------------------
     // UI / App Preferences
@@ -190,6 +190,18 @@ public class User implements UserDetails {
 
     /** MongoDB ID of the user's designated accountability partner. Nullable. */
     private String accountabilityPartnerId;
+
+    // ------------------------------------------------------------------
+    // Notification Preferences (Issue #13 — Customizable Settings)
+    // ------------------------------------------------------------------
+
+    /** Daily summary reminder time in HH:mm, e.g. "08:00". Used by ReminderScheduler. */
+    @Builder.Default
+    private String dailySummaryTime = "08:00";
+
+    /** Whether email reminders are enabled for this user. */
+    @Builder.Default
+    private boolean emailRemindersEnabled = true;
 
     // ------------------------------------------------------------------
     // Account Status Enum

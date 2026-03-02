@@ -168,6 +168,19 @@ public class Task {
     @Builder.Default
     private boolean alarmFired = false;
 
+    /**
+     * Multiple reminder date-times for this task.
+     * Each entry fires one notification, then moves to reminderTimesFired.
+     */
+    @Builder.Default
+    private List<LocalDateTime> reminderTimes = new ArrayList<>();
+
+    /**
+     * Reminder times that have already fired (to avoid re-sending).
+     */
+    @Builder.Default
+    private List<LocalDateTime> reminderTimesFired = new ArrayList<>();
+
     @lombok.Data
     @lombok.NoArgsConstructor
     @lombok.AllArgsConstructor

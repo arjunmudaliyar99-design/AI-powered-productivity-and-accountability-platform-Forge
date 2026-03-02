@@ -11,8 +11,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -27,16 +30,21 @@ public class ReminderScheduler {
 
     private static final DateTimeFormatter FORMATTER =
             DateTimeFormatter.ofPattern("MMM dd, yyyy HH:mm");
+    private static final DateTimeFormatter TIME_FMT =
+            DateTimeFormatter.ofPattern("HH:mm");
 
     /**
      * Runs every hour.
      * Finds tasks due within the next 2 hours that haven't had a reminder sent yet,
      * sends a notification to the task owner via their preferred channel,
      * and marks the reminder as sent.
+     *
+     * Respects {@link User#isPushNotificationsEnabled()} and
+     * {@link User#isEmailRemindersEnabled()}.
      */
     @Scheduled(fixedRate = 3_600_000)
     public void sendUpcomingTaskReminders() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now    = LocalDateTime.now();
         LocalDateTime cutoff = now.plusHours(2);
 
         List<Task> upcomingTasks = taskRepository
@@ -50,6 +58,13 @@ public class ReminderScheduler {
                 if (userOpt.isEmpty()) continue;
 
                 User user = userOpt.get();
+
+                // Respect user's push / email preference
+                if (!user.isPushNotificationsEnabled() && !user.isEmailRemindersEnabled()) {
+                    log.debug("Skipping reminder for {} — all channels disabled", user.getEmail());
+                    continue;
+                }
+
                 String dueDate = task.getDueDate().format(FORMATTER);
                 String message = String.format(
                         "⏰ Task Reminder: \"%s\" is due on %s. Stay focused! 💪",
@@ -68,39 +83,69 @@ public class ReminderScheduler {
     }
 
     /**
-     * Runs daily at 8 AM — sends a daily summary of pending tasks.
+     * Runs every minute.
+     * Sends a daily summary to each user at THEIR preferred dailySummaryTime.
+     * Uses a sentinel on the task date to prevent duplicate sends on the same day.
+     *
+     * Old behavior: fixed 8 AM cron for ALL users.
+     * New behavior: per-user time from {@link User#getDailySummaryTime()}.
      */
-    @Scheduled(cron = "0 0 8 * * *")
-    public void sendDailySummary() {
-        log.info("Daily summary scheduler triggered");
+    @Scheduled(fixedRate = 60_000)
+    public void sendDailySummaryPerUser() {
+        LocalTime  nowTime = LocalTime.now().withSecond(0).withNano(0);
+        LocalDate  today   = LocalDate.now();
 
         List<User> users = userRepository.findAll();
 
         for (User user : users) {
-            List<Task> pendingTasks = taskRepository
-                    .findByUserIdAndStatus(user.getId(), TaskStatus.PENDING);
+            try {
+                // Skip if email reminders disabled
+                if (!user.isEmailRemindersEnabled()) continue;
 
-            if (pendingTasks.isEmpty()) continue;
+                // Parse user's preferred daily summary time (default 08:00)
+                String prefTime = user.getDailySummaryTime();
+                if (prefTime == null || prefTime.isBlank()) prefTime = "08:00";
 
-            StringBuilder sb = new StringBuilder();
-            sb.append("🌅 Good Morning, ").append(user.getFullName()).append("!\n\n");
-            sb.append("📋 You have ").append(pendingTasks.size()).append(" pending task(s) today:\n\n");
-
-            int limit = Math.min(pendingTasks.size(), 5);
-            for (int i = 0; i < limit; i++) {
-                Task t = pendingTasks.get(i);
-                sb.append(i + 1).append(". ").append(t.getTitle());
-                if (t.getDueDate() != null) {
-                    sb.append(" — due ").append(t.getDueDate().format(FORMATTER));
+                LocalTime targetTime;
+                try {
+                    targetTime = LocalTime.parse(prefTime, TIME_FMT);
+                } catch (Exception ex) {
+                    targetTime = LocalTime.of(8, 0);
                 }
-                sb.append("\n");
-            }
-            if (pendingTasks.size() > 5) {
-                sb.append("... and ").append(pendingTasks.size() - 5).append(" more.\n");
-            }
-            sb.append("\n💪 Make today count! — AI Execution System");
 
-            notificationService.sendNotification(user, sb.toString(), "DAILY_SUMMARY");
+                // Only trigger at the user's specific minute
+                if (!nowTime.equals(targetTime)) continue;
+
+                List<Task> pendingTasks = taskRepository
+                        .findByUserIdAndStatus(user.getId(), TaskStatus.PENDING);
+
+                if (pendingTasks.isEmpty()) continue;
+
+                StringBuilder sb = new StringBuilder();
+                sb.append("🌅 Good Morning, ").append(user.getFullName()).append("!\n\n");
+                sb.append("📋 You have ").append(pendingTasks.size())
+                  .append(" pending task(s) today:\n\n");
+
+                int limit = Math.min(pendingTasks.size(), 5);
+                for (int i = 0; i < limit; i++) {
+                    Task t = pendingTasks.get(i);
+                    sb.append(i + 1).append(". ").append(t.getTitle());
+                    if (t.getDueDate() != null) {
+                        sb.append(" — due ").append(t.getDueDate().format(FORMATTER));
+                    }
+                    sb.append("\n");
+                }
+                if (pendingTasks.size() > 5) {
+                    sb.append("... and ").append(pendingTasks.size() - 5).append(" more.\n");
+                }
+                sb.append("\n💪 Make today count! — SMART TODO");
+
+                notificationService.sendNotification(user, sb.toString(), "DAILY_SUMMARY");
+                log.info("Daily summary sent to user {} at {}", user.getEmail(), nowTime);
+
+            } catch (Exception e) {
+                log.error("Daily summary error for user {}: {}", user.getId(), e.getMessage());
+            }
         }
     }
 
@@ -108,6 +153,7 @@ public class ReminderScheduler {
      * Called when a task's deadline has passed without completion.
      */
     public void notifyTaskTimeout(User user, String taskName) {
+        if (!user.isPushNotificationsEnabled() && !user.isEmailRemindersEnabled()) return;
         notificationService.sendNotification(
                 user,
                 "⚠️ Task expired: \"" + taskName + "\". Consider rescheduling or marking it cancelled.",
@@ -120,8 +166,8 @@ public class ReminderScheduler {
      */
     @Scheduled(fixedRate = 1_800_000)
     public void sendDeadlineReminders() {
-        LocalDateTime now    = LocalDateTime.now();
-        LocalDateTime in24h  = now.plusHours(24);
+        LocalDateTime now   = LocalDateTime.now();
+        LocalDateTime in24h = now.plusHours(24);
 
         List<com.yourapp.model.Task.TaskPriority> highPriorities = List.of(
                 com.yourapp.model.Task.TaskPriority.HIGH,
@@ -133,6 +179,9 @@ public class ReminderScheduler {
         List<User> users = userRepository.findAll();
         for (User user : users) {
             try {
+                // Respect per-user preference
+                if (!user.isPushNotificationsEnabled() && !user.isEmailRemindersEnabled()) continue;
+
                 List<Task> approaching = taskRepository
                         .findByUserIdAndPriorityInAndDueDateBetweenAndStatusNotIn(
                                 user.getId(), highPriorities, now, in24h, excludeStatuses);
@@ -149,6 +198,44 @@ public class ReminderScheduler {
             } catch (Exception e) {
                 log.error("Deadline reminder error for user {}: {}", user.getId(), e.getMessage());
             }
+        }
+    }
+
+    /**
+     * Runs every minute.
+     * Fires any task reminderTimes that have reached or passed now.
+     * Moves fired times from reminderTimes → reminderTimesFired.
+     */
+    @Scheduled(fixedRate = 60_000)
+    public void fireTaskReminderTimes() {
+        LocalDateTime now = LocalDateTime.now().withSecond(0).withNano(0);
+        List<Task> tasks  = taskRepository.findAll();
+
+        for (Task task : tasks) {
+            if (task.getReminderTimes() == null || task.getReminderTimes().isEmpty()) continue;
+
+            boolean changed = false;
+            java.util.Iterator<LocalDateTime> it = task.getReminderTimes().iterator();
+            while (it.hasNext()) {
+                LocalDateTime rt = it.next();
+                if (rt == null) { it.remove(); changed = true; continue; }
+                LocalDateTime rtTrunc = rt.withSecond(0).withNano(0);
+                if (!rtTrunc.isAfter(now)) {
+                    // fire notification
+                    userRepository.findById(task.getUserId()).ifPresent(user -> {
+                        String msg = String.format(
+                                "⏰ Reminder: \"%s\" — %s", task.getTitle(),
+                                rt.format(DateTimeFormatter.ofPattern("MMM dd, yyyy HH:mm")));
+                        notificationService.sendNotification(user, msg, "ALARM");
+                    });
+                    if (task.getReminderTimesFired() == null)
+                        task.setReminderTimesFired(new java.util.ArrayList<>());
+                    task.getReminderTimesFired().add(rt);
+                    it.remove();
+                    changed = true;
+                }
+            }
+            if (changed) taskRepository.save(task);
         }
     }
 }

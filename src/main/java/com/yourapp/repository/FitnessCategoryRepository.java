@@ -22,4 +22,6 @@ public interface FitnessCategoryRepository extends MongoRepository<FitnessCatego
     boolean existsByNameAndUserId(String name, String userId);
 
     List<FitnessCategory> findByUserId(String userId);
+
+    void deleteAllByUserId(String userId);
 }

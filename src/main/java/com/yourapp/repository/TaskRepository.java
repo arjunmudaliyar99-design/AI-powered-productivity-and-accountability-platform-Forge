@@ -75,4 +75,7 @@ public interface TaskRepository extends MongoRepository<Task, String> {
     @org.springframework.data.mongodb.repository.Query(
         "{ 'alarmFired': { $ne: true }, 'alarmTime': { $exists: true, $ne: null, $lte: ?0 } }")
     List<Task> findPendingAlarms(LocalDateTime now);
+
+    /** Cascade-delete all tasks owned by a user (account deletion). */
+    void deleteAllByUserId(String userId);
 }

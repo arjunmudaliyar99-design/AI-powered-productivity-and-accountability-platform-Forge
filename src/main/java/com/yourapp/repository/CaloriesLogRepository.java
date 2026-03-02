@@ -20,4 +20,6 @@ public interface CaloriesLogRepository extends MongoRepository<CaloriesLog, Stri
     Optional<CaloriesLog> findByIdAndUserId(String id, String userId);
 
     void deleteByIdAndUserId(String id, String userId);
+
+    void deleteAllByUserId(String userId);
 }

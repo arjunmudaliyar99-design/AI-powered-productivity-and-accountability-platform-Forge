@@ -195,7 +195,33 @@ public class TaskService {
                         .updatedAt(LocalDateTime.now())
                         .build());
         task.setUpdatedAt(LocalDateTime.now());
+
+        // ---------------------------------------------------------------
+        // Issue #9: Auto-sync main task status based on collaborator progress
+        // ---------------------------------------------------------------
+        if (!task.getCollaboratorProgress().isEmpty()) {
+            Collection<Task.CollaboratorProgress> progresses = task.getCollaboratorProgress().values();
+            double avg = progresses.stream()
+                    .mapToInt(Task.CollaboratorProgress::getCompletionPct)
+                    .average()
+                    .orElse(0.0);
+
+            // All collaborators + owner at 100% → auto-complete the task
+            boolean allComplete = progresses.stream()
+                    .allMatch(p -> p.getCompletionPct() >= 100);
+            if (allComplete && task.getStatus() != Task.TaskStatus.DONE
+                    && task.getStatus() != Task.TaskStatus.COMPLETED) {
+                task.setStatus(Task.TaskStatus.DONE);
+                task.setCompletedAt(LocalDateTime.now());
+                log.info("Task {} auto-completed — all collaborators at 100%", taskId);
+            } else if (avg >= 10.0 && task.getStatus() == Task.TaskStatus.PENDING) {
+                // At least one person has started — move to IN_PROGRESS
+                task.setStatus(Task.TaskStatus.IN_PROGRESS);
+            }
+        }
+
         Task saved = taskRepository.save(task);
+
         // Notify task owner if the actor is a collaborator (not the owner)
         if (!actorId.equals(saved.getUserId())) {
             userRepository.findById(saved.getUserId()).ifPresent(owner -> {

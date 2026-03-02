@@ -63,7 +63,7 @@ async function apiRequest(method, path, body = null) {
 
   const res = await fetch(BASE_URL + path, opts);
 
-  if (res.status === 401) {
+  if (res.status === 401 || res.status === 403) {
     handleUnauthenticated();
     return;
   }

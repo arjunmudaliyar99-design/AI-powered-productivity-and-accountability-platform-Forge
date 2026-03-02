@@ -24,4 +24,6 @@ public interface GoalRepository extends MongoRepository<Goal, String> {
 
     /** Goals shared with the given user as a collaborator. */
     List<Goal> findByCollaboratorIdsContaining(String userId);
+
+    void deleteAllByUserId(String userId);
 }

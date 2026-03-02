@@ -70,30 +70,57 @@ body {
   justify-content: space-between;
   padding: 0 1.25rem;
   z-index: 100;
-  gap: 1rem;
+  gap: 0.75rem;
+  overflow: hidden; /* prevent horizontal bleed */
 }
 .header-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex-shrink: 1;
   font-size: 1.05rem;
   font-weight: 700;
+  white-space: nowrap;
+}
+.brand-text {
   background: linear-gradient(135deg, var(--accent), var(--accent-h));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
-  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .header-right {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.5rem;
   flex-shrink: 0;
+  min-width: 0;
 }
 .user-greeting {
   font-size: 0.8rem;
   color: var(--text-muted);
-  max-width: 130px;
+  max-width: 100px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* Hide on very small screens to reclaim space */
+}
+
+/* ---- Responsive header: collapse greeting + install on small screens ---- */
+@media (max-width: 420px) {
+  .user-greeting { display: none; }
+  .btn-install   { display: none; }
+  .header-brand .brand-text { display: none; }
+  .app-header { padding: 0 0.75rem; }
+  .header-right { gap: 0.35rem; }
+}
+@media (max-width: 340px) {
+  .btn-logout {
+    padding: 0.3rem 0.45rem;
+    font-size: 0.72rem;
+  }
 }
 
 /* ---- Main content ---- */
@@ -521,6 +548,7 @@ body {
 .badge-pending   { background: rgba(251,191,36,0.15); color: var(--warning); }
 .badge-progress  { background: rgba(108,99,255,0.15); color: var(--accent); }
 .badge-completed, .badge-done { background: rgba(52,211,153,0.15); color: var(--success); }
+.badge-cancelled { background: rgba(239,68,68,0.12); color: #dc2626; }
 .badge-high      { background: rgba(248,113,113,0.15); color: var(--error); }
 .badge-medium    { background: rgba(251,191,36,0.15); color: var(--warning); }
 .badge-low       { background: rgba(148,163,184,0.15); color: var(--text-muted); }
@@ -1208,11 +1236,14 @@ body {
 .cal-overlay-sheet {
   background: var(--bg, #0f1117);
   border-radius: 20px 20px 0 0;
-  padding: 1.5rem 1.25rem 2.5rem;
+  padding: 1.5rem 1.25rem 0;
   width: 100%;
   max-width: 520px;
-  max-height: 92vh;
-  overflow-y: auto;
+  height: 88vh;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   animation: slideUp 0.28s ease;
 }
 .cal-overlay-header {
@@ -2597,4 +2628,1031 @@ select:focus {
 @keyframes slideUpToast {
   from { transform: translateX(-50%) translateY(20px); opacity: 0; }
   to   { transform: translateX(-50%) translateY(0);   opacity: 1; }
+}
+
+/* ============================================================
+   SETTINGS MODAL — notification prefs, share, danger zone
+   ============================================================ */
+.settings-section {
+  padding: 1rem;
+  background: var(--surface2);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+.settings-section + .settings-section { margin-top: 0.75rem; }
+.settings-section-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 0.9rem;
+}
+.form-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-top: 0.3rem;
+  display: block;
+}
+.danger-zone { border-color: rgba(248,113,113,0.35); background: rgba(248,113,113,0.06); }
+.danger-title { color: var(--error); }
+
+/* ---- Danger / Destructive button ---- */
+.btn-danger {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 0.55rem 1.1rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.2s, transform 0.15s;
+  white-space: nowrap;
+}
+.btn-danger:hover   { opacity: 0.88; transform: translateY(-1px); }
+.btn-danger:active  { transform: translateY(0); }
+.btn-danger:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+/* ---- Referral link box ---- */
+.referral-link-box {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  margin-top: 0.75rem;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+.referral-link-box code { flex: 1; color: var(--accent-h); }
+.referral-link-box.hidden { display: none; }
+
+/* ============================================================
+   IMPROVED CHAT UI — people tab & AI chat
+   ============================================================ */
+/* Re-declare chat-window for AI overlay — compact gap */
+.ai-chat-sheet .chat-window {
+  gap: 0.35rem;
+  padding: 0.75rem 1rem;
+}
+.ai-chat-sheet .chat-bubble {
+  max-width: 82%;
+  padding: 0.55rem 0.85rem;
+  border-radius: 16px;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  position: relative;
+}
+.ai-chat-sheet .chat-bubble + .chat-bubble.user,
+.ai-chat-sheet .chat-bubble + .chat-bubble.assistant { margin-top: 0.15rem; }
+/* consecutive same-sender: reduce radius on joining side */
+.ai-chat-sheet .chat-bubble.user { border-bottom-right-radius: 4px; }
+.ai-chat-sheet .chat-bubble.assistant { border-bottom-left-radius: 4px; }
+
+/* Timestamp chip inside bubble */
+.bubble-ts {
+  font-size: 0.65rem;
+  color: rgba(255,255,255,0.55);
+  display: block;
+  text-align: right;
+  margin-top: 0.25rem;
+}
+.chat-bubble.assistant .bubble-ts { color: var(--text-muted); text-align: left; }
+
+/* Thread (people chat) improvements */
+#itab-collabTasks .chat-window,
+.chat-thread .chat-window {
+  gap: 0.3rem;
+  padding: 0.75rem 1rem;
+  background: var(--bg);
+}
+.chat-thread .chat-bubble.mine {
+  background: var(--accent);
+  color: #fff;
+  align-self: flex-end;
+  border-bottom-right-radius: 4px;
+}
+.chat-thread .chat-bubble.theirs {
+  background: var(--surface2);
+  align-self: flex-start;
+  border-bottom-left-radius: 4px;
+}
+
+/* sender label above first bubble in a group */
+.bubble-sender {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 0.1rem;
+  padding-left: 0.1rem;
+}
+
+/* ============================================================
+   COMPLETED TASKS — separate section styling
+   ============================================================ */
+.completed-tasks-section {
+  margin-top: 2rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+.completed-tasks-section .section-toggle-hd {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+}
+.completed-tasks-section .section-toggle-hd:hover { color: var(--text); }
+.completed-count-badge {
+  background: var(--success);
+  color: #fff;
+  border-radius: 20px;
+  padding: 0.05rem 0.45rem;
+  font-size: 0.72rem;
+}
+
+/* ============================================================
+   COLLAB MESSAGES — redesigned
+   ============================================================ */
+.collab-msg-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.collab-msg-item {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+}
+.collab-msg-item.flex-row-reverse {
+  flex-direction: row-reverse;
+}
+.collab-msg-item.flex-row-reverse .collab-msg-body {
+  border-radius: 12px 0 12px 12px;
+  align-items: flex-end;
+}
+.collab-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), #a78bfa);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  text-transform: uppercase;
+}
+.collab-msg-body {
+  background: var(--surface2);
+  border-radius: 0 12px 12px 12px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.83rem;
+  line-height: 1.5;
+  max-width: 85%;
+  border: 1px solid var(--border);
+}
+.collab-msg-name {
+  font-weight: 700;
+  font-size: 0.75rem;
+  color: var(--accent-h);
+  margin-bottom: 0.2rem;
+}
+.collab-msg-text { color: var(--text); }
+.collab-msg-time {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  margin-top: 0.2rem;
+}
+.collab-reply-bar {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  align-items: flex-end;
+}
+.collab-reply-bar textarea {
+  flex: 1;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  color: var(--text);
+  font-size: 0.85rem;
+  resize: none;
+  outline: none;
+  font-family: inherit;
+  min-height: 44px;
+  max-height: 100px;
+}
+.collab-reply-bar textarea:focus { border-color: var(--accent); }
+
+/* ============================================================
+   NOTES — Google Keep-style listing
+   ============================================================ */
+.notes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.85rem;
+  margin-top: 1rem;
+}
+.note-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  cursor: pointer;
+  transition: box-shadow 0.2s, border-color 0.2s, transform 0.15s;
+  position: relative;
+  overflow: hidden;
+}
+.note-card:hover {
+  box-shadow: 0 4px 20px rgba(108,99,255,0.18);
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+.note-card-date {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  margin-bottom: 0.4rem;
+  font-weight: 600;
+}
+.note-card-preview {
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text);
+  max-height: 80px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.note-card-mood {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.6rem;
+  font-size: 1rem;
+}
+.note-card-actions {
+  display: flex;
+  gap: 0.35rem;
+  margin-top: 0.65rem;
+  justify-content: flex-end;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.note-card:hover .note-card-actions { opacity: 1; }
+.note-saved-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: rgba(52,211,153,0.18);
+  color: var(--success);
+  border-radius: 20px;
+  padding: 0.15rem 0.6rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  animation: fadeIn 0.3s ease;
+}
+@keyframes fadeIn {
+  from { opacity: 0; transform: scale(0.9); }
+  to   { opacity: 1; transform: scale(1); }
+}
+.notes-listing-hd {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: 1.5rem 0 0.5rem;
+}
+
+/* ============================================================
+   SCHEDULE OVERLAP FIX
+   ============================================================ */
+.sched-day-col {
+  overflow: hidden; /* prevent workout cards spilling outside column */
+}
+.sched-planned-workout {
+  word-break: break-word;
+  white-space: normal;
+  overflow: hidden;
+}
+.sched-day-body > .sched-planned-workout + .sched-planned-workout { margin-top: 0.25rem; }
+
+/* ============================================================
+   TASK CATEGORY DROPDOWN — with "Other" freeform input
+   ============================================================ */
+.task-category-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+#taskCategoryOtherInput {
+  display: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface2);
+  color: var(--text);
+  padding: 0.55rem 0.75rem;
+  font-size: 0.9rem;
+  outline: none;
+  font-family: inherit;
+}
+#taskCategoryOtherInput:focus { border-color: var(--accent); }
+
+/* ============================================================
+   GOOGLE KEEP — multi-note editor & cards
+   ============================================================ */
+.keep-editor-wrap {
+  margin-bottom: 1.5rem;
+}
+.keep-editor-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0.9rem 1rem;
+  box-shadow: 0 4px 24px rgba(0,0,0,0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 620px;
+  margin: 0 auto;
+  animation: slideDown 0.2s ease;
+}
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.keep-editor-title {
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
+  font-family: inherit;
+  width: 100%;
+}
+.keep-editor-title::placeholder { color: var(--text-muted); font-weight: 600; }
+.keep-editor-body {
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.9rem;
+  font-family: inherit;
+  resize: none;
+  width: 100%;
+  min-height: 80px;
+  line-height: 1.6;
+}
+.keep-editor-body::placeholder { color: var(--text-muted); }
+.keep-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+.keep-color-palette {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+.color-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2.5px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.color-dot:hover   { transform: scale(1.25); }
+.color-dot.selected { border-color: var(--accent); transform: scale(1.15); }
+
+/* Keep note section headings */
+.keep-section { margin-bottom: 1rem; }
+.keep-section-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 0.5rem;
+}
+.keep-empty {
+  text-align: center;
+  padding: 3rem 1rem;
+  color: var(--text-muted);
+  font-size: 0.95rem;
+}
+.keep-empty .keep-empty-icon { font-size: 2.5rem; margin-bottom: 0.5rem; }
+
+/* Keep note cards */
+.keep-note-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  cursor: pointer;
+  transition: box-shadow 0.2s, border-color 0.2s, transform 0.15s;
+  position: relative;
+  overflow: hidden;
+  break-inside: avoid;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.keep-note-card:hover {
+  box-shadow: 0 4px 20px rgba(108,99,255,0.18);
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+.keep-card-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.keep-card-body {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
+  -webkit-box-orient: vertical;
+}
+.keep-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+}
+.keep-card-ts {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+.keep-card-actions {
+  display: flex;
+  gap: 0.3rem;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.keep-note-card:hover .keep-card-actions { opacity: 1; }
+.keep-card-actions button {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: 0.85rem;
+  padding: 2px 5px;
+  border-radius: 6px;
+  transition: background 0.15s;
+}
+.keep-card-actions button:hover { background: rgba(108,99,255,0.15); }
+#keepNoteSaveIndicator {
+  font-size: 0.75rem;
+  color: var(--success);
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+#keepNoteSaveIndicator.visible { opacity: 1; }
+
+/* ============================================================
+   INSTAGRAM-STYLE PEOPLE / CHAT
+   ============================================================ */
+#peopleListView { display: flex; flex-direction: column; height: 100%; }
+
+.insta-convo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow-y: auto;
+  flex: 1;
+}
+.insta-convo-row {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.75rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  border-radius: 8px;
+  transition: background 0.15s;
+}
+.insta-convo-row:hover { background: var(--surface2); }
+.insta-avatar {
+  width: 46px; height: 46px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), #a78bfa);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 1.1rem; font-weight: 700; color: #fff;
+  flex-shrink: 0;
+  text-transform: uppercase;
+}
+.insta-avatar-sm {
+  width: 36px; height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), #a78bfa);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 0.9rem; font-weight: 700; color: #fff;
+  flex-shrink: 0;
+  text-transform: uppercase;
+}
+.insta-convo-info { flex: 1; min-width: 0; }
+.insta-convo-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.insta-convo-preview {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  margin-top: 1px;
+}
+.insta-unread-badge {
+  background: var(--accent);
+  color: #fff;
+  border-radius: 50%;
+  width: 20px; height: 20px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.insta-empty-convos {
+  text-align: center;
+  padding: 2.5rem 1rem;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+/* Chat thread slide-over */
+.insta-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  animation: slideInRight 0.22s ease;
+}
+@keyframes slideInRight {
+  from { transform: translateX(100%); opacity: 0; }
+  to   { transform: translateX(0);    opacity: 1; }
+}
+.insta-chat.hidden { display: none !important; }
+
+.insta-chat-header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+.insta-chat-header button {
+  background: transparent;
+  border: none;
+  font-size: 1.2rem;
+  color: var(--text);
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 4px 8px;
+  transition: background 0.15s;
+}
+.insta-chat-header button:hover { background: var(--surface2); }
+#chatPeerAvatar.insta-avatar { width: 38px; height: 38px; font-size: 0.95rem; }
+#chatThreadTitle {
+  flex: 1;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--text);
+}
+.insta-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.insta-input-bar {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+.insta-input-bar textarea {
+  flex: 1;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 0.5rem 0.85rem;
+  background: var(--surface2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.88rem;
+  outline: none;
+  max-height: 100px;
+  line-height: 1.4;
+}
+.insta-input-bar textarea:focus { border-color: var(--accent); }
+.insta-input-bar button {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 50%;
+  width: 40px; height: 40px;
+  font-size: 1rem;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+  transition: opacity 0.2s;
+}
+.insta-input-bar button:hover { opacity: 0.85; }
+
+/* The parent section needs position:relative for slide-over to work */
+#tab-people {
+  position: relative;
+  overflow: hidden;
+  flex-direction: column;
+  height: calc(100vh - 120px);
+}
+/* Only use flex layout when the tab is actually active */
+#tab-people.active {
+  display: flex;
+}
+
+/* ============================================================
+   REPORT MODAL — Weekly / Monthly tabs + navigation
+   ============================================================ */
+.report-tab-bar {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.report-tab {
+  flex: 1;
+  padding: 0.5rem 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface2);
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.report-tab.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.report-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+  gap: 0.5rem;
+}
+.report-nav button {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.35rem 0.75rem;
+  font-size: 1rem;
+  cursor: pointer;
+  color: var(--text);
+  transition: background 0.15s;
+}
+.report-nav button:hover { background: var(--surface); }
+#reportPeriodLabel {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--text);
+  flex: 1;
+  text-align: center;
+}
+/* Week block inside report */
+.wr-week-row {
+  background: var(--surface2);
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.6rem;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.wr-week-row:hover { background: var(--surface); }
+.wr-week-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 0.4rem;
+}
+.wr-bar-wrap { display: flex; gap: 0.4rem; align-items: flex-end; height: 36px; }
+.wr-bar {
+  flex: 1;
+  background: var(--accent);
+  border-radius: 4px 4px 0 0;
+  min-height: 3px;
+  transition: height 0.3s;
+  opacity: 0.75;
+}
+
+/* ============================================================
+   CALENDAR — multi-activity dots
+   ============================================================ */
+.cal-dots {
+  display: flex;
+  gap: 2px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.cal-dot {
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.cal-dot-task    { background: #6c63ff; }
+.cal-dot-workout { background: #10b981; }
+.cal-dot-note    { background: #f59e0b; }
+
+/* Day popup sections */
+.cal-popup-section-hd {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-muted);
+  margin: 0.75rem 0 0.35rem;
+}
+.cal-popup-section-hd:first-child { margin-top: 0; }
+
+/* ============================================================
+   NOTIFICATION CARDS — clean format, no underscores
+   ============================================================ */
+.notif-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.8rem 1rem;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  margin-bottom: 0.5rem;
+  transition: background 0.15s;
+}
+.notif-card:hover { background: var(--surface2); }
+.notif-card.unread { border-left: 3px solid var(--accent); }
+.notif-icon {
+  font-size: 1.25rem;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.notif-body { flex: 1; min-width: 0; }
+.notif-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+.notif-subtitle {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.notif-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+  flex-wrap: wrap;
+}
+.notif-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 20px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: capitalize;
+  letter-spacing: 0.03em;
+}
+.notif-badge-pending  { background: rgba(245,158,11,0.18); color: #d97706; }
+.notif-badge-done     { background: rgba(16,185,129,0.18); color: #059669; }
+.notif-badge-info     { background: rgba(108,99,255,0.15); color: var(--accent); }
+.notif-ts {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+/* ===== CALENDAR LEGEND ===== */
+.cal-legend {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.4rem 0.5rem;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border);
+}
+.cal-legend span {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.cal-dot-goal { background: #f59e0b !important; }
+
+/* ===== CALENDAR TASK PANEL ===== */
+.cal-task-panel {
+  border-top: 1px solid var(--border);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.cal-task-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--card-bg);
+}
+.cal-task-tab {
+  flex: 1;
+  padding: 0.55rem 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.cal-task-tab:hover { color: var(--text-primary); }
+.cal-task-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.cal-task-list {
+  overflow-y: auto;
+  flex: 1;
+  padding: 0.5rem 0.25rem;
+}
+.cal-task-empty {
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  padding: 1.25rem 0;
+}
+
+/* Calendar task list rows */
+.cal-tl-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.4rem;
+  border-radius: 8px;
+  transition: background 0.12s;
+}
+.cal-tl-row:hover { background: var(--hover-bg, rgba(108,99,255,0.07)); }
+.cal-tl-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.cal-tl-info { flex: 1; min-width: 0; }
+.cal-tl-title {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-tl-done {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+.cal-tl-date {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+.cal-tl-alarm {
+  font-size: 0.68rem;
+  color: #f59e0b;
+  flex-shrink: 0;
+}
+
+/* Calendar day popup — Set Reminder section */
+.cal-reminder-section {
+  margin-top: 0.25rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+.cal-reminder-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+
+/* ===== MULTI-REMINDER CHIPS (Task form) ===== */
+.reminder-times-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+  min-height: 1.5rem;
+}
+.reminder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: rgba(108,99,255,0.12);
+  border: 1px solid rgba(108,99,255,0.3);
+  border-radius: 20px;
+  padding: 2px 10px 2px 8px;
+  font-size: 0.75rem;
+  color: var(--accent);
+}
+.reminder-chip-del {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.7rem;
+  padding: 0;
+  line-height: 1;
+}
+.reminder-chip-del:hover { color: #ef4444; }
+.reminder-add-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.reminder-add-row input { flex: 1; }
+
+@keyframes slideDown {
+  from { transform: translateY(-100%); opacity: 0; }
+  to   { transform: translateY(0);     opacity: 1; }
+}
+
+/* ===== TASK VIEW TABS (Today / Daily / All) ===== */
+.task-view-tabs {
+  display: flex;
+  gap: 0.25rem;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+}
+.task-view-tab {
+  flex: 1;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+.task-view-tab:hover { background: var(--hover-bg); color: var(--text-primary); }
+.task-view-tab.active {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(108,99,255,0.35);
 }

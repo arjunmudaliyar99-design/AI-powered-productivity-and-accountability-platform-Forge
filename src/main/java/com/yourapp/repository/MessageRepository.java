@@ -21,4 +21,13 @@ public interface MessageRepository extends MongoRepository<Message, String> {
     List<Message> findByRecipientIdAndReadFalse(String recipientId);
 
     long countByRecipientIdAndReadFalse(String recipientId);
+
+    void deleteAllBySenderIdOrRecipientId(String senderId, String recipientId);
+
+    /** Delete all messages between two specific users (both directions) */
+    void deleteAllBySenderIdAndRecipientIdOrSenderIdAndRecipientId(
+            String s1, String r1, String s2, String r2);
+
+    /** All messages for a task-specific discussion thread */
+    List<Message> findByTaskIdOrderByCreatedAtAsc(String taskId);
 }

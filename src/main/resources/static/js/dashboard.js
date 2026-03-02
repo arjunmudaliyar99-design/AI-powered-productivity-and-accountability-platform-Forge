@@ -1,8 +1,63 @@
-﻿/* ============================================================
+﻿// @ts-nocheck
+/* ============================================================
    dashboard.js — Mobile-first dashboard controller
    ============================================================ */
 
 // ---- Theme (Day / Night) ----
+
+// ============================================================
+// AUTO-UPDATE: Listen for new service worker activations
+// ============================================================
+if ('serviceWorker' in navigator) {
+  // When a new SW takes control, show the update banner
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    showUpdateBanner();
+  });
+  // Also listen for messages from the SW (posted after activate)
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data && e.data.type === 'APP_UPDATED') {
+      showUpdateBanner(e.data.version);
+    }
+  });
+}
+
+function showUpdateBanner(version) {
+  // Don't show twice
+  if (document.getElementById('appUpdateBanner')) return;
+  const banner = document.createElement('div');
+  banner.id = 'appUpdateBanner';
+  banner.innerHTML = `
+    <div style="
+      position:fixed;top:0;left:0;right:0;z-index:99999;
+      background:linear-gradient(90deg,#6c63ff,#a78bfa);
+      color:#fff;padding:0.6rem 1rem;
+      display:flex;align-items:center;justify-content:space-between;
+      font-size:0.85rem;font-weight:600;box-shadow:0 2px 12px rgba(108,99,255,0.4);
+      animation:slideDown 0.3s ease;
+    ">
+      <span>🎉 App updated with latest changes! Reload to apply.</span>
+      <div style="display:flex;gap:0.5rem">
+        <button onclick="location.reload()" style="
+          background:#fff;color:#6c63ff;border:none;border-radius:8px;
+          padding:0.3rem 0.85rem;font-weight:700;cursor:pointer;font-size:0.82rem
+        ">Reload Now</button>
+        <button onclick="document.getElementById('appUpdateBanner').remove()" style="
+          background:rgba(255,255,255,0.2);color:#fff;border:none;border-radius:8px;
+          padding:0.3rem 0.5rem;cursor:pointer;font-size:0.82rem
+        ">✕</button>
+      </div>
+    </div>`;
+  document.body.prepend(banner);
+}
+
+// Register SW update check — runs on every page focus
+if ('serviceWorker' in navigator && window.location.port !== '5500') {
+  navigator.serviceWorker.ready.then(reg => {
+    // Check for updates every 60 seconds and on window focus
+    setInterval(() => reg.update(), 60_000);
+    window.addEventListener('focus', () => reg.update());
+  });
+}
 (function () {
   if (localStorage.getItem('theme') === 'light') {
     document.body.classList.add('light-mode');
@@ -112,6 +167,7 @@ window.addEventListener('load', () => initPushNotifications());
 // ---- State ----
 let activeChatSessionId = null;
 let allTasks = [];
+let _taskViewMode = 'today'; // 'today' | 'daily' | 'all'
 let allGoals = [];
 
 // ---- Notes state (declared here to avoid TDZ when accessed before line 2300+) ----
@@ -134,18 +190,21 @@ function formatDate(dt) {
 }
 
 function badgeStatus(status) {
-  const map = {
-    PENDING: 'badge-pending',
-    IN_PROGRESS: 'badge-progress',
-    COMPLETED: 'badge-completed',
-    DONE: 'badge-done'
-  };
-  return `<span class="badge ${map[status] || ''}">${status || ''}</span>`;
+  const cls   = { PENDING: 'badge-pending', IN_PROGRESS: 'badge-progress', COMPLETED: 'badge-completed', DONE: 'badge-done', CANCELLED: 'badge-cancelled' };
+  const label = { PENDING: '⭕ Pending', IN_PROGRESS: '🔄 In Progress', COMPLETED: '✅ Completed', DONE: '✅ Done', CANCELLED: '🚫 Cancelled' };
+  return `<span class="badge ${cls[status] || ''}">${label[status] || _friendlyEnum(status)}</span>`;
 }
 
 function badgePriority(p) {
-  const map = { HIGH: 'badge-high', URGENT: 'badge-high', MEDIUM: 'badge-medium', LOW: 'badge-low' };
-  return p ? `<span class="badge ${map[p] || ''}">${p}</span>` : '';
+  const cls   = { HIGH: 'badge-high', URGENT: 'badge-high', MEDIUM: 'badge-medium', LOW: 'badge-low' };
+  const label = { HIGH: '🔴 High', URGENT: '🚨 Urgent', MEDIUM: '🟡 Medium', LOW: '🟢 Low' };
+  return p ? `<span class="badge ${cls[p] || ''}">${label[p] || _friendlyEnum(p)}</span>` : '';
+}
+
+/** Convert UPPER_SNAKE_CASE → Title Case (e.g. IN_PROGRESS → In Progress) */
+function _friendlyEnum(s) {
+  if (!s) return '';
+  return s.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 }
 
 function esc(str) {
@@ -174,6 +233,8 @@ document.querySelectorAll('.nav-item').forEach(link => {
 
     // Hide fitness FAB when leaving fitness tab
     hideFitFab();
+    // Stop task discuss auto-refresh when switching tabs
+    if (typeof closeTaskDiscussModal === 'function') closeTaskDiscussModal();
 
     if (tab === 'tasks')    loadTasks();
     if (tab === 'goals')    loadGoals();
@@ -205,14 +266,16 @@ document.getElementById('installBtn').addEventListener('click', async () => {
 document.getElementById('userGreeting').textContent =
   'Hi, ' + (localStorage.getItem('fullName') || 'User');
 
-// ---- Modal helpers ----
-document.querySelectorAll('.modal-close, [data-modal]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const modalId = btn.dataset.modal;
-    if (modalId) document.getElementById(modalId).classList.add('hidden');
-  });
+// ---- Modal helpers — delegated so it works for dynamically added close buttons too ----
+document.addEventListener('click', e => {
+  const btn = e.target.closest('.modal-close, [data-modal]');
+  if (!btn) return;
+  const modalId = btn.dataset.modal;
+  if (modalId) {
+    document.getElementById(modalId)?.classList.add('hidden');
+  }
 });
-function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+function openModal(id) { document.getElementById(id)?.classList.remove('hidden'); }
 
 // ==========================================================================
 // AI FAB + OVERLAY
@@ -289,10 +352,16 @@ async function loadChatHistory() {
 
 function renderMessages(messages) {
   const win = document.getElementById('chatWindow');
-  win.innerHTML = messages.map(m => `
+  win.innerHTML = messages.map(m => {
+    const ts = m.createdAt
+      ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : (m.timestamp ? new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+    return `
     <div class="chat-bubble ${m.role === 'USER' ? 'user' : 'assistant'}">
       ${esc(m.content)}
-    </div>`).join('');
+      ${ts ? `<span class="bubble-ts">${ts}</span>` : ''}
+    </div>`;
+  }).join('');
   win.scrollTop = win.scrollHeight;
 }
 
@@ -390,6 +459,7 @@ document.getElementById('openTaskModal').addEventListener('click', async () => {
   document.getElementById('taskParentId').value = '';
   document.getElementById('taskDuration').value = '';
   document.getElementById('taskAutoComplete').checked = false;
+  _setReminderTimes([]); // clear reminder times
   // Reset edit state
   document.getElementById('taskEditId').value = '';
   document.getElementById('taskModalTitle').textContent = 'New Task';
@@ -414,17 +484,33 @@ document.getElementById('addCategoryBtn').addEventListener('click', async () => 
 });
 
 function getFilteredTasks() {
-  const status  = document.getElementById('taskStatusFilter').value;
-  const section = document.getElementById('taskSectionFilter').value;
-  const query   = (document.getElementById('taskSearchInput').value || '').trim().toLowerCase();
+  const status = document.getElementById('taskStatusFilter')?.value || '';
+  const query  = (document.getElementById('taskSearchInput')?.value || '').trim().toLowerCase();
+  const todayStr = new Date().toISOString().slice(0, 10);
   let tasks = allTasks;
-  if (status)  tasks = tasks.filter(t => t.status === status);
-  if (section === '__DAILY__') {
-    tasks = tasks.filter(t => t.recurring === true);
-  } else if (section) {
+
+  // --- View mode filter ---
+  if (_taskViewMode === 'today') {
     tasks = tasks.filter(t =>
-      ((t.section && t.section.trim()) ? t.section.trim() : 'General') === section);
+      (t.dueDate        || '').slice(0, 10) === todayStr ||
+      (t.scheduledDate  || '').slice(0, 10) === todayStr ||
+      (t.createdAt      || '').slice(0, 10) === todayStr
+    );
+  } else if (_taskViewMode === 'daily') {
+    tasks = tasks.filter(t => t.recurring === true);
   }
+  // 'all' — no extra filter
+
+  // --- Status filter (secondary) ---
+  if (status) {
+    if (status === 'COMPLETED') {
+      tasks = tasks.filter(t => t.status === 'COMPLETED' || t.status === 'DONE');
+    } else {
+      tasks = tasks.filter(t => t.status === status);
+    }
+  }
+
+  // --- Search ---
   if (query) {
     tasks = tasks.filter(t =>
       (t.title || '').toLowerCase().includes(query) ||
@@ -435,8 +521,17 @@ function getFilteredTasks() {
   return tasks;
 }
 
+// View tab clicks
+document.addEventListener('click', e => {
+  const tab = e.target.closest('.task-view-tab');
+  if (!tab) return;
+  _taskViewMode = tab.dataset.view || 'today';
+  document.querySelectorAll('.task-view-tab').forEach(b => b.classList.remove('active'));
+  tab.classList.add('active');
+  renderTasks(getFilteredTasks());
+});
+
 document.getElementById('taskStatusFilter').addEventListener('change', () => renderTasks(getFilteredTasks()));
-document.getElementById('taskSectionFilter').addEventListener('change', () => renderTasks(getFilteredTasks()));
 
 // Search input — live filter
 (function() {
@@ -494,7 +589,7 @@ document.getElementById('taskForm').addEventListener('submit', async e => {
     autoComplete,
     recurring:            document.getElementById('taskRecurring').checked,
     recurringTime:        document.getElementById('taskRecurringTime').value || null,
-    alarmTime:            (() => { const v = document.getElementById('taskAlarmTime').value; return v ? v + ':00' : null; })()
+    reminderTimes:        _getReminderTimes()
   };
   try {
     if (editId) {
@@ -515,16 +610,7 @@ document.getElementById('taskForm').addEventListener('submit', async e => {
 });
 
 function populateSectionFilter() {
-  const sel = document.getElementById('taskSectionFilter');
-  const current = sel.value;
-  const sections = [...new Set(allTasks.map(t =>
-    (t.section && t.section.trim()) ? t.section.trim() : 'General'
-  ))].sort((a, b) => a === 'General' ? 1 : b === 'General' ? -1 : a.localeCompare(b));
-  sel.innerHTML = '<option value="">All Sections</option>' +
-    '<option value="__DAILY__">📅 Daily Tasks</option>' +
-    sections.map(s => `<option value="${esc(s)}"${s === current ? ' selected' : ''}>${esc(s)}</option>`).join('');
-  // Restore previous selection
-  if (current) sel.value = current;
+  // Section filter replaced by view tabs — no-op kept for compatibility
 }
 
 async function loadTasks() {
@@ -542,7 +628,12 @@ const PRIORITY_ORDER = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 function renderTasks(tasks) {
   const el = document.getElementById('taskList');
   if (!tasks.length) {
-    el.innerHTML = '<p class="loading">No tasks yet. Create your first one!</p>';
+    const msgs = {
+      today: 'No tasks for today. Create one or check “All”.',
+      daily: 'No daily recurring tasks yet.',
+      all:   'No tasks yet. Create your first one!'
+    };
+    el.innerHTML = `<p class="loading">${msgs[_taskViewMode] || 'No tasks found.'}</p>`;
     return;
   }
 
@@ -568,9 +659,12 @@ function renderTasks(tasks) {
     return a.localeCompare(b);
   });
 
+  // Show section headers only when there are multiple sections
+  const showSectionHeaders = sectionKeys.length > 1;
+
   el.innerHTML = sectionKeys.map(sec => `
     <div class="task-section-group">
-      ${sectionKeys.length > 1 || sec !== 'General'
+      ${showSectionHeaders
         ? `<div class="task-section-label">${esc(sec)}</div>`
         : ''}
       <div class="card-grid">
@@ -594,8 +688,8 @@ function renderTaskCard(t) {
       ${t.description ? `<p class="card-desc">${esc(t.description)}</p>` : ''}
       <div class="card-meta">
         ${t.dueDate ? `<span>📅 ${formatDate(t.dueDate)}</span>` : ''}
+        ${t.reminderTimes && t.reminderTimes.length ? `<span title="Reminders set">⏰ ${t.reminderTimes.length} reminder${t.reminderTimes.length > 1 ? 's' : ''}</span>` : ''}
         ${t.alarmTime && !t.alarmFired ? `<span title="Alarm set: ${t.alarmTime.slice(0,16)}">⏰ ${t.alarmTime.slice(11,16)}</span>` : ''}
-        ${t.alarmTime &&  t.alarmFired ? `<span style="opacity:0.45" title="Alarm already fired">⏰ fired</span>` : ''}
         ${t.category ? `<span>🏷 ${esc(t.category)}</span>` : ''}
         ${t.goalId ? `<span>🎯 Goal linked</span>` : ''}
         ${t.collaboratorIds && t.collaboratorIds.length ? `<span>👥 ${t.collaboratorIds.length} collab(s)</span>` : ''}
@@ -797,7 +891,11 @@ async function openEditTask(id) {
   document.getElementById('taskDesc').value           = task.description || '';
   document.getElementById('taskPriority').value       = task.priority || 'MEDIUM';
   document.getElementById('taskDue').value            = task.dueDate ? task.dueDate.slice(0,16) : '';
-  document.getElementById('taskCategory').value       = task.category || '';
+  if (typeof syncTaskCategorySelect === 'function') {
+    syncTaskCategorySelect(task.category || '');
+  } else {
+    document.getElementById('taskCategory').value     = task.category || '';
+  }
   document.getElementById('taskSection').value        = task.section || '';
   document.getElementById('taskGoalId').value         = task.goalId || '';
   document.getElementById('taskScheduledDate').value  = task.scheduledDate || '';
@@ -813,7 +911,8 @@ async function openEditTask(id) {
   recCb.checked = task.recurring || false;
   document.getElementById('taskRecurringTime').value = task.recurringTime || '08:00';
   document.getElementById('recurringTimeGroup').style.display = task.recurring ? 'block' : 'none';
-  document.getElementById('taskAlarmTime').value = task.alarmTime ? task.alarmTime.slice(0,16) : '';
+  // Multi-reminder times
+  _setReminderTimes(task.reminderTimes || []);
 
   // Switch modal to edit mode
   document.getElementById('taskModalTitle').textContent  = 'Edit Task';
@@ -1982,73 +2081,75 @@ function renderUserSearchResults(users) {
   const el = document.getElementById('userSearchResults');
   if (!users.length) { el.innerHTML = '<div class="user-result-item">No users found</div>'; return; }
   el.innerHTML = users.map(u => `
-    <div class="user-result-item" onclick="openThread('${esc(u.id)}','${esc(u.name || u.email)}')">
-      <div>
+    <div class="user-result-item insta-user-row" onclick="openThread('${esc(u.id)}','${esc(u.name || u.email)}')">
+      <div class="insta-avatar-sm">${esc((u.name || u.email || '?').charAt(0).toUpperCase())}</div>
+      <div style="flex:1">
         <div class="user-result-name">${esc(u.name || u.email)}</div>
         <div class="user-result-email">${esc(u.email)}</div>
       </div>
-      <button class="btn-primary btn-sm">Chat</button>
+      <button class="btn-primary btn-xs">Chat</button>
     </div>`).join('');
 }
 
 async function loadConversations() {
-  const el = document.getElementById('conversationsList');
-  el.innerHTML = '<div class="loading">Loading&hellip;</div>';
+  const listEl = document.getElementById('conversationsList');
+  listEl.innerHTML = '<div class="loading">Loading&hellip;</div>';
   try {
     const res = await apiGet('/api/messages/conversations');
     renderConversations(res.data || []);
   } catch (err) {
-    el.innerHTML = `<div class="loading">Could not load conversations</div>`;
+    listEl.innerHTML = `<div class="loading">Could not load conversations</div>`;
   }
 }
 
 function renderConversations(convs) {
-  const el = document.getElementById('conversationsList');
-  if (!convs.length) { el.innerHTML = '<p class="loading">No conversations yet. Search for a user above to start chatting.</p>'; return; }
-  el.innerHTML = convs.map(c => `
-    <div class="conversation-item" onclick="openThread('${esc(c.peerId)}','${esc(c.peerName)}')">
-      <div>
-        <div class="conversation-peer">${esc(c.peerName)}</div>
-        <div class="conversation-last">${esc(c.lastMessage || '')}</div>
+  const listEl = document.getElementById('conversationsList');
+  if (!convs.length) {
+    listEl.innerHTML = `<div class="insta-empty-convos">
+      <div style="font-size:2.5rem">💬</div>
+      <p>No conversations yet.</p>
+      <p style="font-size:0.8rem;color:var(--text-muted)">Tap <strong>New</strong> to search for people.</p>
+    </div>`;
+    return;
+  }
+  listEl.innerHTML = convs.map(c => {
+    const initials = (c.peerName || '?').charAt(0).toUpperCase();
+    const preview  = (c.lastMessage || '').slice(0, 50);
+    return `
+    <div class="insta-convo-row" onclick="openThread('${esc(c.peerId)}','${esc(c.peerName)}')">
+      <div class="insta-avatar">${initials}</div>
+      <div class="insta-convo-info">
+        <div class="insta-convo-name">${esc(c.peerName)}</div>
+        <div class="insta-convo-preview">${preview ? esc(preview) : '<em>Say hi!</em>'}</div>
       </div>
-      ${c.unread > 0 ? `<span class="conversation-unread">${c.unread}</span>` : ''}
-    </div>`).join('');
+      ${c.unread > 0 ? `<span class="insta-unread-badge">${c.unread}</span>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function togglePeopleSearch() {
+  const wrap = document.getElementById('peopleSearchWrap');
+  if (!wrap) return;
+  const hidden = wrap.classList.toggle('hidden');
+  if (!hidden) document.getElementById('userSearchInput')?.focus();
+  else {
+    document.getElementById('userSearchResults')?.classList.add('hidden');
+  }
 }
 
 async function openThread(peerId, peerName) {
   currentPeerId   = peerId;
   currentPeerName = peerName;
+  // Update header
   document.getElementById('chatThreadTitle').textContent = peerName;
-  document.getElementById('userSearchResults').classList.add('hidden');
-  document.getElementById('conversationsList').classList.add('hidden');
+  const avatar = document.getElementById('chatPeerAvatar');
+  if (avatar) avatar.textContent = (peerName || '?').charAt(0).toUpperCase();
+  // Instagram-style: hide list, show chat (full-screen)
+  document.getElementById('peopleListView').classList.add('hidden');
   document.getElementById('chatThread').classList.remove('hidden');
   await refreshThread();
   if (threadPollTimer) clearInterval(threadPollTimer);
   threadPollTimer = setInterval(refreshThread, 5000);
-}
-
-async function refreshThread() {
-  if (!currentPeerId) return;
-  try {
-    const res = await apiGet(`/api/messages/conversation/${currentPeerId}`);
-    const myId = localStorage.getItem('userId') || '';
-    renderThreadMessages(res.data || [], myId);
-    refreshUnreadBadge();
-  } catch (e) { /* silent */ }
-}
-
-function renderThreadMessages(msgs, myId) {
-  const el = document.getElementById('threadMessages');
-  const wasAtBottom = el.scrollHeight - el.scrollTop <= el.clientHeight + 60;
-  el.innerHTML = msgs.map(m => {
-    const mine = m.senderId === myId;
-    const t    = m.createdAt ? new Date(m.createdAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '';
-    return `<div class="chat-bubble ${mine ? 'mine' : 'theirs'}">
-      ${esc(m.content)}
-      <div class="bubble-time">${t}</div>
-    </div>`;
-  }).join('');
-  if (wasAtBottom || msgs.length < 5) el.scrollTop = el.scrollHeight;
 }
 
 function closeThread() {
@@ -2056,8 +2157,66 @@ function closeThread() {
   currentPeerId   = null;
   currentPeerName = null;
   document.getElementById('chatThread').classList.add('hidden');
-  document.getElementById('conversationsList').classList.remove('hidden');
+  document.getElementById('peopleListView').classList.remove('hidden');
   loadConversations();
+}
+
+async function deleteCurrentChat() {
+  if (!currentPeerId) return;
+  if (!confirm('Delete all messages in this conversation? This cannot be undone.')) return;
+  try {
+    // Backend endpoint: DELETE /api/messages/conversation/{peerId}
+    await apiDelete(`/api/messages/conversation/${currentPeerId}`);
+    toast('Conversation deleted', 'success');
+    closeThread();
+  } catch (err) {
+    toast(err.message || 'Could not delete conversation', 'error');
+  }
+}
+
+async function removeCurrentConnection() {
+  if (!currentPeerId) return;
+  if (!confirm('Remove this connection? They will no longer be able to message you.')) return;
+  try {
+    await apiDelete(`/api/messages/conversation/${currentPeerId}`);
+    toast('Connection removed', 'success');
+    closeThread();
+  } catch (err) {
+    toast(err.message || 'Could not remove connection', 'error');
+  }
+}
+
+async function refreshThread() {
+  if (!currentPeerId) return;
+  try {
+    const res  = await apiGet(`/api/messages/conversation/${currentPeerId}`);
+    const myId = localStorage.getItem('userId') || '';
+    const containerEl = document.getElementById('threadMessages');
+    const wasAtBottom = containerEl.scrollHeight - containerEl.scrollTop <= containerEl.clientHeight + 60;
+    renderCollabMessages(res.data || [], myId, containerEl);
+    if (wasAtBottom || (res.data||[]).length < 5) containerEl.scrollTop = containerEl.scrollHeight;
+    refreshUnreadBadge();
+  } catch (_) {}
+}
+
+/** Open People chat with a specific peer — used from Collab "Discuss" button */
+async function openTaskDiscussion(peerId, taskTitle, taskId) {
+  // If taskId is provided, open task-specific discussion modal
+  if (taskId) {
+    await resolveUserName(peerId);
+    openTaskDiscussModal(taskId, taskTitle, peerId);
+    return;
+  }
+  // Fallback: open People tab direct message
+  await resolveUserName(peerId);
+  const peerName = _userNameCache[peerId] || peerId.slice(-6);
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  const peopleNav = document.querySelector('.nav-item[data-tab="people"]');
+  if (peopleNav) peopleNav.classList.add('active');
+  const peopleTab = document.getElementById('tab-people');
+  if (peopleTab) peopleTab.classList.add('active');
+  setTimeout(() => openThread(peerId, peerName), 100);
 }
 
 async function sendThreadMessage() {
@@ -2203,6 +2362,7 @@ async function loadCollabTasks() {
     await Promise.all([...idsToResolve].map(id => resolveUserName(id)));
 
     const statusLabels = { PENDING: '⭕ Pending', IN_PROGRESS: '🔄 In Progress', DONE: '✅ Done', COMPLETED: '✅ Done', CANCELLED: '🚫 Cancelled' };
+    const _sl = s => statusLabels[s] || _friendlyEnum(s);
     const name = id => id === myId ? 'You' : (_userNameCache[id] || id.slice(-6));
 
     let html = '';
@@ -2231,7 +2391,7 @@ async function loadCollabTasks() {
             <button class="btn-status status-${(t.status||'pending').toLowerCase()}"
                     onclick="collabCycleTaskStatus('${t.id}','${t.status||'PENDING'}')"
                     title="Click to cycle status">
-              ${statusLabels[t.status] || t.status}
+              ${_sl(t.status)}
             </button>
           </div>
           ${progBar}
@@ -2245,6 +2405,7 @@ async function loadCollabTasks() {
           </div>
           <div style="padding:0.25rem 0.5rem 0.35rem;display:flex;gap:0.4rem;flex-wrap:wrap">
             <button class="btn-primary btn-xs" onclick="openProgressModal('${t.id}',${pct != null ? pct : 0},'${safeNote}')">📊 My Progress</button>
+            <button class="btn-ghost btn-xs" onclick="openTaskDiscussion('${t.userId}','${esc(t.title)}','${t.id}')">💬 Discuss</button>
           </div>
         </div>`;
       }).join('');
@@ -2272,11 +2433,16 @@ async function loadCollabTasks() {
         <div class="task-card" style="margin-bottom:0.65rem;border-left:3px solid #059669">
           <div class="task-card-header">
             <span class="task-title">${esc(t.title)}</span>
-            <span class="task-status status-${(t.status||'pending').toLowerCase()}">${statusLabels[t.status] || t.status}</span>
+            <span class="task-status status-${(t.status||'pending').toLowerCase()}">${_sl(t.status)}</span>
           </div>
           <div style="padding:0.25rem 0.5rem;font-size:0.78rem;color:var(--text-muted)">👥 Collaborators: <strong style="color:var(--text)">${esc(collabNames)}</strong></div>
           <div style="padding:0.1rem 0.5rem 0.4rem">
             ${progSummary}
+          </div>
+          <div style="padding:0.25rem 0.5rem 0.35rem;display:flex;gap:0.4rem;flex-wrap:wrap">
+            ${t.collaboratorIds.map(cid => cid !== myId
+              ? `<button class="btn-ghost btn-xs" onclick="openTaskDiscussion('${cid}','${esc(t.title)}','${t.id}')">💬 Discuss with ${esc(name(cid))}</button>`
+              : '').join('')}
           </div>
         </div>`;
       }).join('');
@@ -2457,9 +2623,9 @@ const MONTH_NAMES = ['January','February','March','April','May','June',
 
 /**
  * Build a calendar grid for the given month/year.
- * taskDates = Set of "YYYY-MM-DD" strings that have tasks.
+ * activityMap = Map of "YYYY-MM-DD" → Set of activity types ('task','note','workout')
  */
-function buildCalendarGrid(year, month, taskDates, gridId, labelId, onClickDate) {
+function buildCalendarGrid(year, month, activityMap, gridId, labelId, onClickDate) {
   const labelEl = document.getElementById(labelId);
   const gridEl  = document.getElementById(gridId);
   if (!labelEl || !gridEl) return;
@@ -2476,20 +2642,77 @@ function buildCalendarGrid(year, month, taskDates, gridId, labelId, onClickDate)
   for (let i = 0; i < firstDay; i++) html += '<div class="cal-cell empty"></div>';
   // Day cells
   for (let d = 1; d <= daysInMon; d++) {
-    const dateStr = `${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-    const isToday = dateStr === todayStr;
-    const hasTasks = taskDates.has(dateStr);
-    const cls = ['cal-cell', isToday ? 'today' : '', hasTasks ? 'has-tasks' : ''].filter(Boolean).join(' ');
-    const click = hasTasks ? `onclick="${onClickDate}('${dateStr}')"` : '';
-    html += `<div class="${cls}" ${click}>${d}</div>`;
+    const dateStr   = `${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    const isToday   = dateStr === todayStr;
+    const types     = activityMap instanceof Map ? (activityMap.get(dateStr) || new Set()) : new Set();
+    const hasAny    = types.size > 0;
+    const dotHtml   = hasAny
+      ? [...types].map(t => `<span class="cal-dot cal-dot-${t}"></span>`).join('')
+      : '';
+    const cls = ['cal-cell', isToday ? 'today' : '', hasAny ? 'has-tasks' : ''].filter(Boolean).join(' ');
+    const click = hasAny || isToday ? `onclick="${onClickDate}('${dateStr}')"` : '';
+    html += `<div class="${cls}" ${click}>${d}${dotHtml ? `<div class="cal-dots">${dotHtml}</div>` : ''}</div>`;
   }
   gridEl.innerHTML = html;
 }
 
-/** Fetch all tasks and return a Set of "YYYY-MM-DD" strings that have tasks */
+/** Fetch tasks, notes, workouts and return an activityMap: Map<dateStr, Set<type>> */
+async function fetchActivityMap() {
+  const map = new Map();
+  const addDate = (dateStr, type) => {
+    if (!dateStr) return;
+    const key = dateStr.slice(0, 10);
+    if (!map.has(key)) map.set(key, new Set());
+    map.get(key).add(type);
+  };
+
+  try {
+    const [tasksRes, workoutsRes, notesRes, goalsRes] = await Promise.allSettled([
+      apiGet('/api/tasks'),
+      apiGet('/api/workouts'),
+      apiGet('/api/keep-notes'),
+      apiGet('/api/goals'),
+    ]);
+
+    if (tasksRes.status === 'fulfilled') {
+      (tasksRes.value.data || []).forEach(t => {
+        if (t.scheduledDate) addDate(t.scheduledDate, 'task');
+        if (t.dueDate)       addDate(t.dueDate, 'task');
+        if (t.createdAt)     addDate(t.createdAt.slice(0,10), 'task');
+      });
+    }
+    if (workoutsRes.status === 'fulfilled') {
+      (workoutsRes.value.data || []).forEach(w => {
+        if (w.date || w.workoutDate) addDate(w.date || w.workoutDate, 'workout');
+      });
+    }
+    if (notesRes.status === 'fulfilled') {
+      (notesRes.value.data || []).forEach(n => {
+        if (n.createdAt) addDate(n.createdAt.slice(0, 10), 'note');
+      });
+    }
+    if (goalsRes.status === 'fulfilled') {
+      (goalsRes.value.data || []).forEach(g => {
+        if (g.targetDate) addDate(_localDateStr(g.targetDate), 'goal');
+      });
+    }
+  } catch (_) {}
+
+  return map;
+}
+
+/** Convert LocalDate (array or string) to "YYYY-MM-DD" string */
+function _localDateStr(v) {
+  if (!v) return '';
+  if (typeof v === 'string') return v.slice(0, 10);
+  if (Array.isArray(v)) return `${v[0]}-${String(v[1]).padStart(2,'0')}-${String(v[2]).padStart(2,'0')}`;
+  return String(v).slice(0, 10);
+}
+
+/** Legacy shim used by fitness calendar — returns {dates, tasks} */
 async function fetchTaskDatesSet() {
   try {
-    const res  = await apiGet('/api/tasks');
+    const res   = await apiGet('/api/tasks');
     const tasks = res.data || [];
     const dates = new Set();
     tasks.forEach(t => {
@@ -2503,8 +2726,10 @@ async function fetchTaskDatesSet() {
 // ---- UNIVERSAL CALENDAR ----
 async function openCalendarOverlay() {
   document.getElementById('calendarOverlay').classList.remove('hidden');
-  const { dates } = await fetchTaskDatesSet();
-  buildCalendarGrid(_uniCalYear, _uniCalMonth, dates, 'uniCalGrid', 'uniCalMonthLabel', 'openDayPopup');
+  _calAllTasks = []; // reset cache so fresh data loads
+  const map = await fetchActivityMap();
+  buildCalendarGrid(_uniCalYear, _uniCalMonth, map, 'uniCalGrid', 'uniCalMonthLabel', 'openDayPopup');
+  renderCalTaskPanel('today');
 }
 function closeCalendarOverlay() {
   document.getElementById('calendarOverlay').classList.add('hidden');
@@ -2512,32 +2737,32 @@ function closeCalendarOverlay() {
 async function uniCalPrev() {
   _uniCalMonth--;
   if (_uniCalMonth < 0) { _uniCalMonth = 11; _uniCalYear--; }
-  const { dates } = await fetchTaskDatesSet();
-  buildCalendarGrid(_uniCalYear, _uniCalMonth, dates, 'uniCalGrid', 'uniCalMonthLabel', 'openDayPopup');
+  const map = await fetchActivityMap();
+  buildCalendarGrid(_uniCalYear, _uniCalMonth, map, 'uniCalGrid', 'uniCalMonthLabel', 'openDayPopup');
 }
 async function uniCalNext() {
   _uniCalMonth++;
   if (_uniCalMonth > 11) { _uniCalMonth = 0; _uniCalYear++; }
-  const { dates } = await fetchTaskDatesSet();
-  buildCalendarGrid(_uniCalYear, _uniCalMonth, dates, 'uniCalGrid', 'uniCalMonthLabel', 'openDayPopup');
+  const map = await fetchActivityMap();
+  buildCalendarGrid(_uniCalYear, _uniCalMonth, map, 'uniCalGrid', 'uniCalMonthLabel', 'openDayPopup');
 }
 
 // ---- FITNESS MINI CALENDAR ----
 async function initFitCalendar() {
   const { dates } = await fetchTaskDatesSet();
-  buildCalendarGrid(_fitCalYear, _fitCalMonth, dates, 'fitCalGrid', 'fitCalMonthLabel', 'openDayPopup');
+  buildCalendarGrid(_fitCalYear, _fitCalMonth, new Map([...dates].map(d => [d, new Set(['task'])])), 'fitCalGrid', 'fitCalMonthLabel', 'openDayPopup');
 }
 async function fitCalPrev() {
   _fitCalMonth--;
   if (_fitCalMonth < 0) { _fitCalMonth = 11; _fitCalYear--; }
   const { dates } = await fetchTaskDatesSet();
-  buildCalendarGrid(_fitCalYear, _fitCalMonth, dates, 'fitCalGrid', 'fitCalMonthLabel', 'openDayPopup');
+  buildCalendarGrid(_fitCalYear, _fitCalMonth, new Map([...dates].map(d => [d, new Set(['task'])])), 'fitCalGrid', 'fitCalMonthLabel', 'openDayPopup');
 }
 async function fitCalNext() {
   _fitCalMonth++;
   if (_fitCalMonth > 11) { _fitCalMonth = 0; _fitCalYear++; }
   const { dates } = await fetchTaskDatesSet();
-  buildCalendarGrid(_fitCalYear, _fitCalMonth, dates, 'fitCalGrid', 'fitCalMonthLabel', 'openDayPopup');
+  buildCalendarGrid(_fitCalYear, _fitCalMonth, new Map([...dates].map(d => [d, new Set(['task'])])), 'fitCalGrid', 'fitCalMonthLabel', 'openDayPopup');
 }
 
 // ---- DAY DETAIL POPUP ----
@@ -2547,38 +2772,139 @@ async function openDayPopup(dateStr) {
   const bodyEl  = document.getElementById('calDayPopupBody');
   if (!popup) return;
 
-  // Format nice date
   const d = new Date(dateStr + 'T00:00:00');
   titleEl.textContent = d.toLocaleDateString(undefined, { weekday:'long', year:'numeric', month:'long', day:'numeric' });
-  bodyEl.innerHTML = '<div class="loading">Loading tasks…</div>';
+  bodyEl.innerHTML = '<div class="loading">Loading activity…</div>';
   popup.classList.remove('hidden');
 
   try {
-    const res   = await apiGet('/api/tasks');
-    const tasks = (res.data || []).filter(t => {
-      const sd = t.scheduledDate ? t.scheduledDate.slice(0,10) : null;
-      const dd = t.dueDate       ? t.dueDate.slice(0,10)       : null;
-      return sd === dateStr || dd === dateStr;
-    });
+    const [tasksRes, workoutsRes, notesRes, goalsRes] = await Promise.allSettled([
+      apiGet('/api/tasks'),
+      apiGet('/api/workouts'),
+      apiGet('/api/keep-notes'),
+      apiGet('/api/goals'),
+    ]);
 
-    if (!tasks.length) {
-      bodyEl.innerHTML = '<p style="color:var(--text-secondary);font-size:0.9rem;text-align:center;padding:1rem 0">No tasks on this day.</p>';
-      return;
-    }
+    let html = '';
 
-    bodyEl.innerHTML = tasks.map(t => {
-      const status = (t.status||'PENDING').toUpperCase();
-      const dotCls = status === 'DONE' || status === 'COMPLETED' ? 'done'
-                   : status === 'IN_PROGRESS' ? 'inprog' : '';
-      return `
-        <div class="cal-popup-task">
+    // Tasks
+    const tasks = (tasksRes.status === 'fulfilled' ? (tasksRes.value.data || []) : [])
+      .filter(t => (t.scheduledDate||'').slice(0,10) === dateStr
+                || (t.dueDate||'').slice(0,10) === dateStr
+                || (t.createdAt||'').slice(0,10) === dateStr);
+    if (tasks.length) {
+      html += `<div class="cal-popup-section-hd">✅ Tasks</div>`;
+      html += tasks.map(t => {
+        const status = (t.status||'PENDING').toUpperCase();
+        const isDone = status === 'DONE' || status === 'COMPLETED';
+        const isInProg = status === 'IN_PROGRESS';
+        const dotCls = isDone ? 'done' : isInProg ? 'inprog' : '';
+        const statusColor = isDone ? '#22c55e' : isInProg ? '#6c63ff' : '#f59e0b';
+        const priColor = (t.priority||'MEDIUM') === 'HIGH' || (t.priority||'MEDIUM') === 'URGENT' ? '#ef4444'
+                       : (t.priority||'MEDIUM') === 'LOW' ? '#94a3b8' : '#f59e0b';
+        const dueStr = t.dueDate ? `<span style="color:var(--text-muted);font-size:0.7rem">📅 Due: ${t.dueDate.slice(0,10)}</span>` : '';
+        const remStr = (t.reminderTimes && t.reminderTimes.length) ? `<span style="color:#f59e0b;font-size:0.7rem">⏰ ${t.reminderTimes.length} reminder(s)</span>` : '';
+        const descStr = t.description ? `<div style="font-size:0.72rem;color:var(--text-secondary);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px">${esc(t.description.slice(0,60))}${t.description.length>60?'…':''}</div>` : '';
+        return `<div class="cal-popup-task" onclick="closeDayPopup();closeCalendarOverlay();openEditTask('${t.id}')" style="cursor:pointer">
           <div class="cal-popup-task-dot ${dotCls}"></div>
-          <div class="cal-popup-task-info">
-            <div class="cal-popup-task-title">${esc(t.title)}</div>
-            <div class="cal-popup-task-status">${status.replace('_',' ')} · ${t.priority||'MEDIUM'}</div>
+          <div class="cal-popup-task-info" style="${isDone?'opacity:0.65':''}">
+            <div class="cal-popup-task-title" style="${isDone?'text-decoration:line-through':''}">${esc(t.title)}</div>
+            <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;margin-top:2px">
+              <span style="font-size:0.68rem;font-weight:700;padding:1px 6px;border-radius:10px;background:${statusColor}22;color:${statusColor};border:1px solid ${statusColor}55">${status.replace(/_/g,' ')}</span>
+              <span style="font-size:0.68rem;font-weight:700;padding:1px 6px;border-radius:10px;background:${priColor}22;color:${priColor};border:1px solid ${priColor}55">${t.priority||'MEDIUM'}</span>
+              ${dueStr}${remStr}
+            </div>
+            ${descStr}
           </div>
         </div>`;
-    }).join('');
+      }).join('');
+    }
+
+    // Workouts
+    const workouts = (workoutsRes.status === 'fulfilled' ? (workoutsRes.value.data || []) : [])
+      .filter(w => ((w.date||w.workoutDate)||'').slice(0,10) === dateStr);
+    if (workouts.length) {
+      html += `<div class="cal-popup-section-hd" style="margin-top:0.75rem">💪 Workouts</div>`;
+      html += workouts.map(w => {
+        const cal = w.caloriesBurned ? `🔥 ${w.caloriesBurned} kcal` : '';
+        const sets = w.sets ? ` · ${w.sets} sets` : '';
+        const reps = w.reps ? ` · ${w.reps} reps` : '';
+        return `
+        <div class="cal-popup-task">
+          <div class="cal-popup-task-dot inprog"></div>
+          <div class="cal-popup-task-info">
+            <div class="cal-popup-task-title">${esc(w.name || w.workoutName || w.exerciseName || 'Workout')}</div>
+            <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;margin-top:2px">
+              ${w.category||w.type ? `<span style="font-size:0.68rem;padding:1px 6px;border-radius:10px;background:rgba(108,99,255,0.15);color:#6c63ff;border:1px solid rgba(108,99,255,0.3)">${esc(w.category||w.type||'')}</span>` : ''}
+              ${w.duration ? `<span style="font-size:0.68rem;color:var(--text-muted)">⏱ ${w.duration} min</span>` : ''}
+              ${cal ? `<span style="font-size:0.68rem;color:#f59e0b">${cal}</span>` : ''}
+              ${sets ? `<span style="font-size:0.68rem;color:var(--text-muted)">${sets}${reps}</span>` : ''}
+            </div>
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    // Notes
+    const notes = (notesRes.status === 'fulfilled' ? (notesRes.value.data || []) : [])
+      .filter(n => (n.createdAt||'').slice(0,10) === dateStr || (n.updatedAt||'').slice(0,10) === dateStr);
+    if (notes.length) {
+      html += `<div class="cal-popup-section-hd" style="margin-top:0.75rem">📝 Notes</div>`;
+      html += notes.map(n => `
+        <div class="cal-popup-task" onclick="openNoteEditor('${n.id}')" style="cursor:pointer">
+          <div class="cal-popup-task-dot" style="background:#a78bfa"></div>
+          <div class="cal-popup-task-info">
+            <div class="cal-popup-task-title">${esc(n.title || 'Untitled note')}</div>
+            <div class="cal-popup-task-status">${esc((n.content||'').slice(0,50))}${(n.content||'').length > 50 ? '…' : ''}</div>
+          </div>
+        </div>`).join('');
+    }
+
+    // Goals
+    const goals = (goalsRes.status === 'fulfilled' ? (goalsRes.value.data || []) : [])
+      .filter(g => _localDateStr(g.targetDate) === dateStr);
+    if (goals.length) {
+      html += `<div class="cal-popup-section-hd" style="margin-top:0.75rem">🎯 Goals</div>`;
+      html += goals.map(g => {
+        const gStatus = esc((g.status||'IN_PROGRESS').replace(/_/g,' '));
+        const gColor = (g.status||'') === 'COMPLETED' ? '#22c55e' : '#f59e0b';
+        const progPct = g.progressPercentage != null ? g.progressPercentage : (g.progress != null ? g.progress : null);
+        const progBar = progPct != null ? `<div style="height:3px;border-radius:3px;background:var(--border);margin-top:4px;overflow:hidden"><div style="height:100%;width:${Math.min(100,progPct)}%;background:#f59e0b;border-radius:3px"></div></div>` : '';
+        return `
+        <div class="cal-popup-task">
+          <div class="cal-popup-task-dot" style="background:#f59e0b"></div>
+          <div class="cal-popup-task-info" style="flex:1">
+            <div class="cal-popup-task-title">${esc(g.title || g.name || 'Goal')}</div>
+            <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;margin-top:2px">
+              <span style="font-size:0.68rem;font-weight:700;padding:1px 6px;border-radius:10px;background:${gColor}22;color:${gColor};border:1px solid ${gColor}55">${gStatus}</span>
+              ${progPct != null ? `<span style="font-size:0.68rem;color:var(--text-muted)">${progPct}%</span>` : ''}
+              <span style="font-size:0.68rem;color:var(--text-muted)">📅 ${_localDateStr(g.targetDate)}</span>
+            </div>
+            ${progBar}
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    if (!html) {
+      html = '<p style="color:var(--text-secondary);font-size:0.9rem;text-align:center;padding:1rem 0">No activity on this day.</p>';
+    }
+
+    // Set Reminder section — only for today and future dates
+    const todayStr2 = new Date().toISOString().slice(0,10);
+    if (dateStr >= todayStr2) {
+      html += `
+        <div class="cal-reminder-section">
+          <div class="cal-popup-section-hd" style="margin-top:0.75rem">⏰ Set a Reminder</div>
+          <div class="cal-reminder-form">
+            <input type="text" id="calReminderTitle" class="form-control" placeholder="What to remind you about?" style="margin-bottom:0.5rem"/>
+            <input type="time" id="calReminderTime" class="form-control" style="margin-bottom:0.5rem" value="09:00"/>
+            <button class="btn-primary btn-sm" onclick="saveCalendarReminder('${dateStr}')">⏰ Save Reminder</button>
+          </div>
+        </div>`;
+    }
+
+    bodyEl.innerHTML = html;
   } catch (err) {
     bodyEl.innerHTML = `<p style="color:#ef4444;font-size:0.9rem">${esc(err.message)}</p>`;
   }
@@ -2586,6 +2912,103 @@ async function openDayPopup(dateStr) {
 
 function closeDayPopup() {
   document.getElementById('calDayPopup').classList.add('hidden');
+}
+
+/** Save a reminder as a task with alarmTime set */
+async function saveCalendarReminder(dateStr) {
+  const titleEl = document.getElementById('calReminderTitle');
+  const timeEl  = document.getElementById('calReminderTime');
+  const title   = (titleEl?.value || '').trim();
+  if (!title) { toast('Please enter a reminder title', 'error'); return; }
+  const time    = timeEl?.value || '09:00';
+  const alarmTime = `${dateStr}T${time}:00`;
+  try {
+    await apiPost('/api/tasks', {
+      title,
+      status: 'PENDING',
+      priority: 'MEDIUM',
+      dueDate: dateStr,
+      alarmTime,
+    });
+    toast('⏰ Reminder saved!');
+    if (titleEl) titleEl.value = '';
+    closeDayPopup();
+    // Refresh task panel
+    renderCalTaskPanel(document.querySelector('.cal-task-tab.active')?.dataset.tab || 'today');
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+let _calAllTasks = [];
+
+/** Switch calendar task panel tab */
+async function switchCalTab(tab, btn) {
+  document.querySelectorAll('.cal-task-tab').forEach(b => b.classList.remove('active'));
+  if (btn) { btn.classList.add('active'); btn.dataset.tab = tab; }
+  await renderCalTaskPanel(tab);
+}
+
+/** Render task list panel in calendar overlay */
+async function renderCalTaskPanel(tab) {
+  const listEl = document.getElementById('calTaskList');
+  if (!listEl) return;
+  listEl.innerHTML = '<div class="loading">Loading…</div>';
+
+  try {
+    if (!_calAllTasks.length) {
+      const res   = await apiGet('/api/tasks');
+      _calAllTasks = res.data || [];
+    }
+    const today = new Date().toISOString().slice(0,10);
+
+    let tasks;
+    if (tab === 'today') {
+      tasks = _calAllTasks.filter(t =>
+        (t.scheduledDate||'').slice(0,10) === today || (t.dueDate||'').slice(0,10) === today);
+    } else if (tab === 'upcoming') {
+      tasks = _calAllTasks
+        .filter(t => {
+          const d = (t.dueDate||t.scheduledDate||'').slice(0,10);
+          return d > today && (t.status === 'PENDING' || t.status === 'IN_PROGRESS');
+        })
+        .sort((a,b) => {
+          const da = (a.dueDate||a.scheduledDate||'9999');
+          const db = (b.dueDate||b.scheduledDate||'9999');
+          return da.localeCompare(db);
+        })
+        .slice(0, 30);
+    } else {
+      tasks = [..._calAllTasks].sort((a,b) => {
+        const da = (a.dueDate||a.scheduledDate||'9999');
+        const db = (b.dueDate||b.scheduledDate||'9999');
+        return da.localeCompare(db);
+      });
+    }
+
+    if (!tasks.length) {
+      listEl.innerHTML = `<p class="cal-task-empty">${
+        tab === 'today' ? 'No tasks scheduled for today.' :
+        tab === 'upcoming' ? 'No upcoming tasks.' : 'No tasks found.'
+      }</p>`;
+      return;
+    }
+
+    listEl.innerHTML = tasks.map(t => {
+      const status  = (t.status||'PENDING').toUpperCase();
+      const isDone  = status === 'DONE' || status === 'COMPLETED';
+      const date    = (t.dueDate||t.scheduledDate||'').slice(0,10);
+      const dotColor= isDone ? '#22c55e' : status === 'IN_PROGRESS' ? '#3b82f6' : '#6b7280';
+      return `<div class="cal-tl-row" onclick="closeCalendarOverlay();openEditTask('${t.id}')" style="cursor:pointer">
+        <span class="cal-tl-dot" style="background:${dotColor}"></span>
+        <div class="cal-tl-info">
+          <div class="cal-tl-title${isDone ? ' cal-tl-done' : ''}">${esc(t.title)}</div>
+          ${date ? `<div class="cal-tl-date">${date} · ${t.priority||'MEDIUM'}</div>` : ''}
+        </div>
+        ${t.alarmTime && !t.alarmFired ? `<span class="cal-tl-alarm">⏰ ${t.alarmTime.slice(11,16)}</span>` : ''}
+      </div>`;
+    }).join('');
+  } catch (err) {
+    listEl.innerHTML = `<p style="color:#ef4444;font-size:0.9rem">${esc(err.message)}</p>`;
+  }
 }
 
 // Close calendar/popup on backdrop click
@@ -2597,194 +3020,245 @@ document.getElementById('calDayPopup').addEventListener('click', e => {
 });
 
 // ==========================================================================
-// DAILY NOTES
+// GOOGLE KEEP-STYLE MULTI-NOTE SYSTEM
 // ==========================================================================
 
+let _keepNotes          = [];   // full list from server
+let _keepEditingId      = null; // note being edited (null = new)
+let _keepEditingColor   = '';
+let _keepAutoSaveTimer  = null;
+let _keepDirty          = false;
+
+/** Called when the Notes tab is activated */
 function initNotesTab() {
-  if (!_noteCurrentDate) _noteCurrentDate = _localDateStr(new Date());
-  renderNoteDateNav();
-  loadNoteForDate(_noteCurrentDate);
+  loadKeepNotes();
 }
 
-function renderNoteDateNav() {
-  const dateEl  = el('noteCurrentDate');
-  if (!dateEl) return;
-  const d       = new Date(_noteCurrentDate + 'T00:00:00');
-  const todayStr = _localDateStr(new Date());
-  const isToday  = _noteCurrentDate === todayStr;
-  const fmtOpts  = { weekday: 'long', month: 'long', day: 'numeric' };
-  if (!isToday) fmtOpts.year = 'numeric';
-  dateEl.textContent = (isToday ? 'Today — ' : '') + d.toLocaleDateString(undefined, fmtOpts);
+/** Fetch all notes from server and render */
+async function loadKeepNotes() {
+  try {
+    const res   = await apiGet('/api/keep-notes');
+    _keepNotes  = res.data || [];
+    renderKeepNotes(_keepNotes);
+  } catch (_) {
+    const grid = el('notesGrid');
+    if (grid) grid.innerHTML = '<p class="loading">Could not load notes.</p>';
+  }
 }
 
-/** Format a Date to YYYY-MM-DD using LOCAL timezone (not UTC) */
+/** Render notes into pinned + all grids */
+function renderKeepNotes(notes) {
+  const pinned  = notes.filter(n => n.pinned);
+  const others  = notes.filter(n => !n.pinned);
+
+  const pinnedSection = el('keepPinnedSection');
+  const pinnedGrid    = el('keepPinnedGrid');
+  const othersSection = el('keepOthersSection');
+  const othersGrid    = el('notesGrid');
+  const emptyState    = el('keepEmptyState');
+  const sectionLabel  = el('keepSectionLabel');
+
+  if (pinnedSection) pinnedSection.classList.toggle('hidden', !pinned.length);
+  if (pinnedGrid)    pinnedGrid.innerHTML  = pinned.map(n => keepNoteCardHTML(n)).join('');
+
+  if (sectionLabel)  sectionLabel.textContent = pinned.length ? '📋 Others' : '📋 Notes';
+  if (othersGrid)    othersGrid.innerHTML   = others.length
+    ? others.map(n => keepNoteCardHTML(n)).join('')
+    : '<p class="loading" style="display:none"></p>';
+
+  if (othersSection) othersSection.classList.toggle('hidden', !notes.length);
+  if (emptyState)    emptyState.classList.toggle('hidden', !!notes.length);
+}
+
+/** Build HTML for a single note card */
+function keepNoteCardHTML(n) {
+  const title   = n.title   ? `<div class="keep-card-title">${esc(n.title)}</div>` : '';
+  const preview = (n.content || '').slice(0, 200);
+  const ts      = n.updatedAt
+    ? new Date(n.updatedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : n.createdAt
+      ? new Date(n.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '';
+  const style   = n.color ? `style="background:${n.color}"` : '';
+  return `
+    <div class="note-card keep-note-card" ${style} onclick="openNoteEditor('${n.id}')">
+      ${title}
+      <div class="note-card-preview">${esc(preview)}${preview.length >= 200 ? '…' : ''}</div>
+      <div class="keep-card-footer">
+        <span class="keep-card-ts">${ts}</span>
+        <div class="keep-card-actions" onclick="event.stopPropagation()">
+          <button class="btn-icon btn-xs" onclick="keepTogglePin('${n.id}')" title="${n.pinned ? 'Unpin' : 'Pin'}">
+            ${n.pinned ? '📌' : '📍'}
+          </button>
+          <button class="btn-icon btn-xs" onclick="keepDeleteNote('${n.id}')" title="Delete">🗑</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+/** Filter notes by search keyword (client-side) */
+function filterKeepNotes(query) {
+  if (!query.trim()) {
+    renderKeepNotes(_keepNotes);
+    return;
+  }
+  const q = query.toLowerCase();
+  const filtered = _keepNotes.filter(n =>
+    (n.title   || '').toLowerCase().includes(q) ||
+    (n.content || '').toLowerCase().includes(q)
+  );
+  renderKeepNotes(filtered);
+}
+
+/** Open inline editor for new note */
+function openNewNoteEditor() {
+  _keepEditingId    = null;
+  _keepEditingColor = '';
+  _keepDirty       = false;
+  clearTimeout(_keepAutoSaveTimer);
+  const titleEl   = el('keepNoteTitle');
+  const contentEl = el('keepNoteContent');
+  const cardEl    = el('keepEditorCard');
+  if (titleEl)   titleEl.value   = '';
+  if (contentEl) contentEl.value = '';
+  if (cardEl)    cardEl.style.background = '';
+  document.querySelectorAll('.color-dot').forEach(d => d.classList.remove('selected'));
+  const wrap = el('keepNoteEditorWrap');
+  if (wrap) {
+    wrap.classList.remove('hidden');
+    wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  setTimeout(() => el('keepNoteTitle')?.focus(), 100);
+}
+
+/** Open inline editor to edit existing note */
+async function openNoteEditor(noteId) {
+  const note = _keepNotes.find(n => n.id === noteId);
+  if (!note) return;
+  _keepEditingId    = noteId;
+  _keepEditingColor = note.color || '';
+  _keepDirty       = false;
+  clearTimeout(_keepAutoSaveTimer);
+  const titleEl   = el('keepNoteTitle');
+  const contentEl = el('keepNoteContent');
+  const cardEl    = el('keepEditorCard');
+  if (titleEl)   titleEl.value   = note.title   || '';
+  if (contentEl) contentEl.value = note.content || '';
+  if (cardEl)    cardEl.style.background = note.color || '';
+  // highlight active color dot
+  document.querySelectorAll('.color-dot').forEach(d => {
+    const c = d.style.background.replace(/\s/g,'');
+    const ec = (note.color || 'rgb(255,255,255)').replace(/\s/g,'');
+    d.classList.toggle('selected', c === ec || (!note.color && d.style.background === 'rgb(255, 255, 255)'));
+  });
+  const wrap = el('keepNoteEditorWrap');
+  if (wrap) {
+    wrap.classList.remove('hidden');
+    wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  setTimeout(() => el('keepNoteContent')?.focus(), 100);
+}
+
+/** Called on any input change — trigger debounced auto-save */
+function onKeepNoteInput() {
+  _keepDirty = true;
+  clearTimeout(_keepAutoSaveTimer);
+  _keepAutoSaveTimer = setTimeout(keepAutoSave, 1200);
+}
+
+/** Auto-save on debounce */
+async function keepAutoSave() {
+  if (!_keepDirty) return;
+  const title   = el('keepNoteTitle')?.value   || '';
+  const content = el('keepNoteContent')?.value || '';
+  if (!title && !content) return; // nothing to save yet
+  try {
+    let note;
+    if (_keepEditingId) {
+      const res = await apiPut(`/api/keep-notes/${_keepEditingId}`,
+        { title, content, color: _keepEditingColor || null });
+      note = res.data;
+    } else {
+      const res = await apiPost('/api/keep-notes',
+        { title, content, color: _keepEditingColor || null });
+      note = res.data;
+      _keepEditingId = note.id;
+    }
+    _keepDirty = false;
+    // Update local cache
+    const idx = _keepNotes.findIndex(n => n.id === note.id);
+    if (idx >= 0) _keepNotes[idx] = note; else _keepNotes.unshift(note);
+    renderKeepNotes(_keepNotes);
+    // Show saved badge
+    const ind = el('keepNoteSaveIndicator');
+    if (ind) { ind.style.opacity = '1'; setTimeout(() => { ind.style.opacity = '0'; }, 1800); }
+  } catch (_) {}
+}
+
+/** Set background color from palette click */
+function setNoteColor(color, btn) {
+  _keepEditingColor = color;
+  _keepDirty = true;
+  const cardEl = el('keepEditorCard');
+  if (cardEl) cardEl.style.background = color || '';
+  document.querySelectorAll('.color-dot').forEach(d => d.classList.remove('selected'));
+  if (btn) btn.classList.add('selected');
+  clearTimeout(_keepAutoSaveTimer);
+  _keepAutoSaveTimer = setTimeout(keepAutoSave, 400);
+}
+
+/** Close inline editor (saves first if dirty) */
+async function closeNoteEditor() {
+  if (_keepDirty) await keepAutoSave();
+  const wrap = el('keepNoteEditorWrap');
+  if (wrap) wrap.classList.add('hidden');
+  _keepEditingId    = null;
+  _keepEditingColor = '';
+  _keepDirty       = false;
+  clearTimeout(_keepAutoSaveTimer);
+}
+
+/** Toggle pin on a note card */
+async function keepTogglePin(noteId) {
+  try {
+    const res  = await apiPost(`/api/keep-notes/${noteId}/pin`, {});
+    const note = res.data;
+    const idx  = _keepNotes.findIndex(n => n.id === noteId);
+    if (idx >= 0) _keepNotes[idx] = note;
+    renderKeepNotes(_keepNotes);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/** Delete a note from the card */
+async function keepDeleteNote(noteId) {
+  if (!confirm('Delete this note?')) return;
+  // If currently editing this note, close editor first
+  if (_keepEditingId === noteId) {
+    const wrap = el('keepNoteEditorWrap');
+    if (wrap) wrap.classList.add('hidden');
+    _keepEditingId = null;
+    _keepDirty     = false;
+    clearTimeout(_keepAutoSaveTimer);
+  }
+  try {
+    await apiDelete(`/api/keep-notes/${noteId}`);
+    _keepNotes = _keepNotes.filter(n => n.id !== noteId);
+    renderKeepNotes(_keepNotes);
+    toast('Note deleted', 'success');
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/** Kept for backward compat */
+async function loadNotesListing() { /* no-op — replaced by loadKeepNotes */ }
+function showNoteSavedBadge() { /* no-op */ }
+/** Helper for _localDateStr used elsewhere */
 function _localDateStr(d) {
   return d.getFullYear() + '-'
     + String(d.getMonth() + 1).padStart(2, '0') + '-'
     + String(d.getDate()).padStart(2, '0');
 }
 
-function noteDatePrev() {
-  clearTimeout(_noteAutoSaveTimer);
-  _noteAutoSaveTimer = null;
-  _noteData = null;
-  const d = new Date(_noteCurrentDate + 'T00:00:00');
-  d.setDate(d.getDate() - 1);
-  _noteCurrentDate = _localDateStr(d);
-  renderNoteDateNav();
-  loadNoteForDate(_noteCurrentDate);
-}
 
-function noteDateNext() {
-  clearTimeout(_noteAutoSaveTimer);
-  _noteAutoSaveTimer = null;
-  _noteData = null;
-  const d = new Date(_noteCurrentDate + 'T00:00:00');
-  d.setDate(d.getDate() + 1);
-  _noteCurrentDate = _localDateStr(d);
-  renderNoteDateNav();
-  loadNoteForDate(_noteCurrentDate);
-}
-
-function noteTodayJump() {
-  clearTimeout(_noteAutoSaveTimer);
-  _noteAutoSaveTimer = null;
-  _noteData = null;
-  _noteCurrentDate = _localDateStr(new Date());
-  renderNoteDateNav();
-  loadNoteForDate(_noteCurrentDate);
-}
-
-async function loadNoteForDate(dateStr) {
-  const areaEl  = el('noteContent');
-  const statsEl = el('noteStats');
-  if (areaEl) areaEl.value = '';
-  // Reset mood
-  document.querySelectorAll('.mood-btn').forEach(b => b.classList.remove('active'));
-  try {
-    const res  = await apiGet(`/api/notes?date=${dateStr}`);
-    _noteData  = res.data;
-    if (!_noteData) return;
-    if (areaEl) areaEl.value = _noteData.content || '';
-    if (_noteData.mood) {
-      document.querySelectorAll('.mood-btn').forEach(b => {
-        b.classList.toggle('active', b.dataset.mood === _noteData.mood);
-      });
-      // Also set the dropdown if present
-      if (el('noteMoodSelect')) el('noteMoodSelect').value = _noteData.mood || '';
-    }
-    if (el('noteEnergy')) el('noteEnergy').value = _noteData.energyLevel != null ? String(_noteData.energyLevel) : '';
-    if (el('noteSleep'))  el('noteSleep').value  = _noteData.sleepHours  != null ? String(_noteData.sleepHours)  : '';
-    if (statsEl) {
-      statsEl.innerHTML = `
-        <span>&#x2705; ${_noteData.tasksCompletedToday || 0} tasks done</span>
-        <span>&#x1F4AA; ${_noteData.workoutsCompletedToday || 0} workouts</span>
-        <span>&#x1F525; ${_noteData.caloriesNetToday || 0} kcal net</span>`;
-    }
-  } catch (_err) {
-    _noteData = null;
-  }
-}
-
-function onNoteInput() {
-  clearTimeout(_noteAutoSaveTimer);
-  _noteAutoSaveTimer = setTimeout(autoSaveNote, 1500);
-}
-
-async function autoSaveNote() {
-  const content     = el('noteContent')?.value || '';
-  const mood        = el('noteMoodSelect')?.value || document.querySelector('.mood-btn.active')?.dataset.mood || null;
-  const energyLevel = el('noteEnergy')?.value ? parseInt(el('noteEnergy').value) : null;
-  const sleepHours  = el('noteSleep')?.value  ? parseFloat(el('noteSleep').value)  : null;
-  const payload = { date: _noteCurrentDate, content };
-  if (mood)          payload.mood         = mood;
-  if (energyLevel)   payload.energyLevel  = energyLevel;
-  if (sleepHours)    payload.sleepHours   = sleepHours;
-  if (_noteData?.id) payload.noteId       = _noteData.id;
-  try {
-    const res  = await apiPatch('/api/notes/autosave', payload);
-    _noteData  = res.data;
-    const ind  = el('noteSaveIndicator');
-    if (ind) {
-      ind.textContent = '✓ Saved';
-      ind.style.opacity = '1';
-      setTimeout(() => { ind.style.opacity = '0'; }, 1600);
-    }
-  } catch (_) {}
-}
-
-async function saveNote() {
-  const content     = el('noteContent')?.value || '';
-  const mood        = el('noteMoodSelect')?.value || document.querySelector('.mood-btn.active')?.dataset.mood || null;
-  const energyLevel = el('noteEnergy')?.value ? parseInt(el('noteEnergy').value) : null;
-  const sleepHours  = el('noteSleep')?.value  ? parseFloat(el('noteSleep').value)  : null;
-  try {
-    const payload = { date: _noteCurrentDate, content };
-    if (mood)        payload.mood        = mood;
-    if (energyLevel) payload.energyLevel = energyLevel;
-    if (sleepHours)  payload.sleepHours  = sleepHours;
-    const res  = await apiPost('/api/notes', payload);
-    _noteData  = res.data;
-    toast('Note saved ✅', 'success');
-  } catch (err) { toast(err.message, 'error'); }
-}
-
-function setMood(mood) {
-  document.querySelectorAll('.mood-btn').forEach(b => b.classList.toggle('active', b.dataset.mood === mood));
-  clearTimeout(_noteAutoSaveTimer);
-  _noteAutoSaveTimer = setTimeout(autoSaveNote, 600);
-}
-
-async function deleteNote() {
-  if (!_noteData?.id) { toast('Nothing to delete', 'error'); return; }
-  if (!confirm('Delete this note? It cannot be recovered.')) return;
-  try {
-    await apiDelete(`/api/notes/${_noteData.id}`);
-    _noteData = null;
-    const areaEl = el('noteContent');
-    if (areaEl) areaEl.value = '';
-    document.querySelectorAll('.mood-btn').forEach(b => b.classList.remove('active'));
-    const statsEl = el('noteStats');
-    if (statsEl) statsEl.innerHTML = '<span>&#x2705; 0 tasks done</span><span>&#x1F4AA; 0 workouts</span><span>&#x1F525; 0 kcal net</span>';
-    toast('Note deleted', 'success');
-  } catch (err) { toast(err.message, 'error'); }
-}
-
-async function searchNotes() {
-  const keyword   = el('noteSearchInput')?.value?.trim();
-  const startDate = el('noteSearchStart')?.value  || undefined;
-  const endDate   = el('noteSearchEnd')?.value    || undefined;
-  const listEl    = el('noteSearchResults');
-  if (listEl) listEl.innerHTML = '<div class="loading">Searching\u2026</div>';
-  try {
-    let url = '/api/notes/search';
-    const params = [];
-    if (keyword)   params.push(`keyword=${encodeURIComponent(keyword)}`);
-    if (startDate) params.push(`startDate=${startDate}`);
-    if (endDate)   params.push(`endDate=${endDate}`);
-    if (params.length) url += '?' + params.join('&');
-
-    const res   = await apiGet(url);
-    const notes = res.data || [];
-    if (!notes.length) { listEl.innerHTML = '<p class="loading">No notes found.</p>'; return; }
-    listEl.innerHTML = notes.map(n => `
-      <div class="note-search-item" onclick="jumpToNote('${n.date || ''}')">
-        <div class="nsi-date">${esc(n.date || '')} ${n.mood ? `<span class="nsi-mood">${esc(n.mood)}</span>` : ''} ${!n.isOwner ? '<span class="nsi-mood">Shared</span>' : ''}</div>
-        <div class="nsi-snippet">${esc((n.content || '').slice(0, 130))}${(n.content || '').length > 130 ? '&hellip;' : ''}</div>
-        <div class="nsi-stats">&#x2705; ${n.tasksCompletedToday || 0} &nbsp; &#x1F4AA; ${n.workoutsCompletedToday || 0}</div>
-      </div>`).join('');
-  } catch (err) {
-    if (listEl) listEl.innerHTML = `<p class="loading">${esc(err.message)}</p>`;
-  }
-}
-
-function jumpToNote(dateStr) {
-  if (!dateStr) return;
-  _noteCurrentDate = dateStr;
-  renderNoteDateNav();
-  loadNoteForDate(dateStr);
-  el('noteContent')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
 
 // ==========================================================================
 // PHASE 1: STREAKS WIDGET
@@ -2837,18 +3311,34 @@ function closeFocusModal() {
 async function startFocusSession() {
   const duration     = parseInt(el('focusDuration')?.value) || 25;
   const linkedTaskId = el('focusTaskLink')?.value || null;
+  const startBtn = el('focusStartBtn');
+  if (startBtn) { startBtn.disabled = true; startBtn.textContent = 'Starting…'; }
   try {
     const res = await apiPost('/api/focus', { durationMinutes: duration, linkedTaskId });
     const session = res.data;
     _focusSessionId = session.id;
-    _focusEndTime   = new Date(session.endTime);
+    // endTime may be ISO string or array [Y,M,D,H,Min,S] from LocalDateTime
+    _focusEndTime = _parseLocalDateTime(session.endTime);
     el('focusPreStart').style.display = 'none';
     el('focusTimerUI').style.display  = '';
     _startFocusCountdown();
     toast('Focus session started! Get in the zone 🎯', 'success');
   } catch (e) {
     toast(e.message || 'Failed to start focus session', 'error');
+  } finally {
+    if (startBtn) { startBtn.disabled = false; startBtn.textContent = 'Start Focus'; }
   }
+}
+
+/** Parse either ISO string or LocalDateTime array from Spring */
+function _parseLocalDateTime(v) {
+  if (!v) return new Date();
+  if (typeof v === 'string') return new Date(v);
+  if (Array.isArray(v)) {
+    // [year, month(1-indexed), day, hour, min, sec?, nano?]
+    return new Date(v[0], v[1]-1, v[2], v[3]||0, v[4]||0, v[5]||0);
+  }
+  return new Date(v);
 }
 
 function _startFocusCountdown() {
@@ -2887,36 +3377,109 @@ function _onFocusComplete() {
 }
 
 // ==========================================================================
-// PHASE 3: WEEKLY REPORT
+// PHASE 3: WEEKLY / MONTHLY REPORT
 // ==========================================================================
 
-async function openWeeklyReport() {
+let _reportTab      = 'weekly'; // 'weekly' | 'monthly'
+let _reportRefDate  = null;     // LocalDate string YYYY-MM-DD
+
+function openWeeklyReport() {
+  _reportTab     = 'weekly';
+  _reportRefDate = _localDateStr(new Date());
   el('weeklyReportModal')?.classList.remove('hidden');
-  el('weeklyReportBody').innerHTML = '<div class="loading">Generating report…</div>';
+  _syncReportTabs();
+  _loadReport();
+}
+
+function switchReportTab(tab) {
+  _reportTab = tab;
+  // Reset date to today when switching
+  _reportRefDate = _localDateStr(new Date());
+  _syncReportTabs();
+  _loadReport();
+}
+
+function reportPrev() {
+  const d = new Date(_reportRefDate + 'T00:00:00');
+  if (_reportTab === 'weekly') d.setDate(d.getDate() - 7);
+  else d.setMonth(d.getMonth() - 1);
+  _reportRefDate = _localDateStr(d);
+  _loadReport();
+}
+
+function reportNext() {
+  const d = new Date(_reportRefDate + 'T00:00:00');
+  if (_reportTab === 'weekly') d.setDate(d.getDate() + 7);
+  else d.setMonth(d.getMonth() + 1);
+  _reportRefDate = _localDateStr(d);
+  _loadReport();
+}
+
+function _syncReportTabs() {
+  el('reportTabWeekly' )?.classList.toggle('active', _reportTab === 'weekly');
+  el('reportTabMonthly')?.classList.toggle('active', _reportTab === 'monthly');
+}
+
+async function _loadReport() {
+  const bodyEl = el('weeklyReportBody');
+  if (!bodyEl) return;
+  bodyEl.innerHTML = '<div class="loading">Generating report…</div>';
   try {
-    const today = _localDateStr(new Date());
-    const res   = await apiGet(`/api/analytics/weekly?weekDate=${today}`);
-    const r     = res.data;
-    if (!r) { el('weeklyReportBody').innerHTML = '<p>No data yet.</p>'; return; }
-    el('weeklyReportBody').innerHTML = `
-      <div class="wr-grid">
-        <div class="wr-stat"><div class="wr-num">${r.totalTasksCompleted}</div><div class="wr-lbl">Tasks Done</div></div>
-        <div class="wr-stat"><div class="wr-num">${r.totalWorkoutsCompleted}</div><div class="wr-lbl">Workouts</div></div>
-        <div class="wr-stat"><div class="wr-num">${Math.round(r.consistencyPercent)}%</div><div class="wr-lbl">Consistency</div></div>
-        <div class="wr-stat"><div class="wr-num">${r.currentStreak}</div><div class="wr-lbl">Best Streak</div></div>
-      </div>
-      <div class="wr-chart">
-        ${(r.dailyScores || []).map(d => `
-          <div class="wr-bar-wrap" title="${d.date}: ${d.score}">
-            <div class="wr-bar" style="height:${Math.max(4,d.score)}%;background:${_scoreColor(d.score)}"></div>
-            <div class="wr-bar-lbl">${d.date ? new Date(d.date).toLocaleDateString('en',{weekday:'short'}) : ''}</div>
-          </div>`).join('')}
-      </div>
-      ${r.highestProductivityDay ? `<p class="wr-note">🏆 Best day: ${r.highestProductivityDay} (${r.highestDayScore}pts)</p>` : ''}
-      ${r.lowestProductivityDay  ? `<p class="wr-note">📉 Lowest: ${r.lowestProductivityDay}</p>` : ''}`;
+    if (_reportTab === 'weekly') {
+      const res = await apiGet(`/api/analytics/weekly?weekDate=${_reportRefDate}`);
+      const r   = res.data;
+      if (!r) { bodyEl.innerHTML = '<p>No data yet.</p>'; return; }
+      el('reportPeriodLabel').textContent = `${r.weekStart} → ${r.weekEnd}`;
+      bodyEl.innerHTML = _renderWeekBlock(r);
+    } else {
+      const res   = await apiGet(`/api/analytics/monthly?monthDate=${_reportRefDate}`);
+      const weeks = res.data || [];
+      if (!weeks.length) { bodyEl.innerHTML = '<p>No data yet.</p>'; return; }
+      const d = new Date(_reportRefDate + 'T00:00:00');
+      el('reportPeriodLabel').textContent =
+        d.toLocaleDateString('en', { month: 'long', year: 'numeric' });
+      // Monthly totals
+      const totalTasks    = weeks.reduce((s, w) => s + (w.totalTasksCompleted    || 0), 0);
+      const totalWorkouts = weeks.reduce((s, w) => s + (w.totalWorkoutsCompleted || 0), 0);
+      const avgConsistency = Math.round(weeks.reduce((s,w) => s + (w.consistencyPercent||0), 0) / weeks.length);
+      const maxStreak     = Math.max(...weeks.map(w => w.currentStreak || 0));
+      bodyEl.innerHTML = `
+        <div class="wr-grid">
+          <div class="wr-stat"><div class="wr-num">${totalTasks}</div><div class="wr-lbl">Tasks Done</div></div>
+          <div class="wr-stat"><div class="wr-num">${totalWorkouts}</div><div class="wr-lbl">Workouts</div></div>
+          <div class="wr-stat"><div class="wr-num">${avgConsistency}%</div><div class="wr-lbl">Avg Consistency</div></div>
+          <div class="wr-stat"><div class="wr-num">${maxStreak}</div><div class="wr-lbl">Best Streak</div></div>
+        </div>
+        <div style="margin-top:1rem">
+          ${weeks.map((w, i) => `
+            <div class="wr-week-row">
+              <div class="wr-week-label">Week ${i+1} <span style="color:var(--text-muted);font-size:0.75rem">${w.weekStart}</span></div>
+              ${_renderWeekBlock(w, true)}
+            </div>`).join('')}
+        </div>`;
+    }
   } catch (e) {
-    el('weeklyReportBody').innerHTML = `<p class="loading">${esc(e.message)}</p>`;
+    if (bodyEl) bodyEl.innerHTML = `<p class="loading">${esc(e.message)}</p>`;
   }
+}
+
+function _renderWeekBlock(r, compact) {
+  const bars = (r.dailyScores || []).map(d => `
+    <div class="wr-bar-wrap" title="${d.date}: ${d.score}pts">
+      <div class="wr-bar" style="height:${Math.max(4,d.score)}%;background:${_scoreColor(d.score)}"></div>
+      <div class="wr-bar-lbl">${d.date ? new Date(d.date+'T00:00:00').toLocaleDateString('en',{weekday:'short'}) : ''}</div>
+    </div>`).join('');
+  if (compact) return `<div class="wr-chart" style="height:80px">${bars}</div>`;
+  return `
+    <div class="wr-grid">
+      <div class="wr-stat"><div class="wr-num">${r.totalTasksCompleted}</div><div class="wr-lbl">Tasks Done</div></div>
+      <div class="wr-stat"><div class="wr-num">${r.totalWorkoutsCompleted}</div><div class="wr-lbl">Workouts</div></div>
+      <div class="wr-stat"><div class="wr-num">${Math.round(r.consistencyPercent)}%</div><div class="wr-lbl">Consistency</div></div>
+      <div class="wr-stat"><div class="wr-num">${r.currentStreak}</div><div class="wr-lbl">Best Streak</div></div>
+    </div>
+    <div class="wr-chart">${bars}</div>
+    ${r.highestProductivityDay ? `<p class="wr-note">🏆 Best day: ${r.highestProductivityDay} (${r.highestDayScore}pts)</p>` : ''}
+    ${r.lowestProductivityDay  ? `<p class="wr-note">📉 Lowest: ${r.lowestProductivityDay}</p>` : ''}`;
 }
 
 function closeWeeklyReport() {
@@ -2928,6 +3491,7 @@ function _scoreColor(score) {
   if (score >= 50) return '#eab308';
   return '#ef4444';
 }
+
 
 // ==========================================================================
 // PHASE 10: ACHIEVEMENT TOAST
@@ -2961,43 +3525,164 @@ function toggleRecurringTime() {
   if (grp) grp.style.display = cb && cb.checked ? 'block' : 'none';
 }
 
-async function loadRecurringTasks() {
+// ==========================================================================
+// MULTI-REMINDER TIMES — Task form helpers
+// ==========================================================================
+
+/** In-memory list of reminder datetimes added in the task form */
+let _pendingReminderTimes = [];
+
+/** Render current reminder times chips in the form */
+function _renderReminderChips() {
+  const listEl = document.getElementById('reminderTimesList');
+  if (!listEl) return;
+  if (!_pendingReminderTimes.length) {
+    listEl.innerHTML = '<span style="font-size:0.78rem;color:var(--text-muted)">No reminders added yet.</span>';
+    return;
+  }
+  listEl.innerHTML = _pendingReminderTimes.map((dt, i) => `
+    <div class="reminder-chip">
+      <span>⏰ ${dt.replace('T', ' ').slice(0, 16)}</span>
+      <button type="button" class="reminder-chip-del" onclick="removeReminderTime(${i})" title="Remove">&#x2715;</button>
+    </div>
+  `).join('');
+}
+
+/** Add a reminder time from the datetime-local input */
+function addReminderTime() {
+  const inp = document.getElementById('reminderTimeInput');
+  const val = inp?.value;
+  if (!val) { toast('Please pick a date and time', 'error'); return; }
+  if (_pendingReminderTimes.includes(val)) { toast('Already added', 'error'); return; }
+  _pendingReminderTimes.push(val);
+  inp.value = '';
+  _renderReminderChips();
+}
+
+/** Remove a reminder by index */
+function removeReminderTime(idx) {
+  _pendingReminderTimes.splice(idx, 1);
+  _renderReminderChips();
+}
+
+/** Return ISO strings with seconds, ready for backend */
+function _getReminderTimes() {
+  return _pendingReminderTimes.map(v => v.includes('T') ? v + ':00' : v);
+}
+
+/** Load task's existing reminderTimes into the form */
+function _setReminderTimes(times) {
+  _pendingReminderTimes = (times || []).map(v => {
+    // v may be array [y,m,d,h,min] or string
+    if (Array.isArray(v)) {
+      const [y,mo,d,h=0,mi=0] = v;
+      return `${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}T${String(h).padStart(2,'0')}:${String(mi).padStart(2,'0')}`;
+    }
+    return typeof v === 'string' ? v.slice(0,16) : '';
+  }).filter(Boolean);
+  _renderReminderChips();
+}
+
+// ==========================================================================
+// TASK DISCUSS MODAL — task-scoped discussion threads
+// ==========================================================================
+
+let _discussTaskId    = null;
+let _discussPeerId    = null;
+let _discussTaskTitle = '';
+let _discussRefreshTimer = null;
+
+/** Open the task discuss modal — only shows messages for this specific task */
+async function openTaskDiscussModal(taskId, taskTitle, peerId) {
+  _discussTaskId    = taskId;
+  _discussPeerId    = peerId;
+  _discussTaskTitle = taskTitle;
+
+  const titleEl    = document.getElementById('taskDiscussTitle');
+  const subtitleEl = document.getElementById('taskDiscussSubtitle');
+  const msgEl      = document.getElementById('taskDiscussMessages');
+  const inputEl    = document.getElementById('taskDiscussInput');
+
+  if (titleEl)    titleEl.textContent    = `💬 ${taskTitle}`;
+  if (subtitleEl) subtitleEl.textContent = peerId ? 'Task-specific discussion' : 'Team discussion thread';
+  if (msgEl)      msgEl.innerHTML        = '<div class="loading">Loading…</div>';
+  if (inputEl)    inputEl.value          = '';
+
+  openModal('taskDiscussModal');
+  await _loadTaskDiscussMessages();
+
+  // Auto-refresh every 5 seconds
+  clearInterval(_discussRefreshTimer);
+  _discussRefreshTimer = setInterval(_loadTaskDiscussMessages, 5000);
+}
+
+document.getElementById('taskDiscussModal')?.addEventListener('click', e => {
+  if (e.target === document.getElementById('taskDiscussModal')) closeTaskDiscussModal();
+});
+
+function closeTaskDiscussModal() {
+  clearInterval(_discussRefreshTimer);
+  document.getElementById('taskDiscussModal')?.classList.add('hidden');
+  _discussTaskId = null;
+  _discussPeerId = null;
+}
+
+async function _loadTaskDiscussMessages() {
+  if (!_discussTaskId) return;
+  const msgEl = document.getElementById('taskDiscussMessages');
+  if (!msgEl) return;
+  const myId = localStorage.getItem('userId') || '';
   try {
-    const res   = await apiGet('/api/tasks/recurring');
-    const tasks = res.data || [];
-    const panel  = document.getElementById('dailyRoutinesSection');
-    const list   = document.getElementById('dailyRoutinesList');
-    const badge  = document.getElementById('dailyRoutinesCount');
-    const btn    = document.getElementById('dailyRoutineStreakBtn');
-    if (!list) return;
-    if (!tasks.length) {
-      if (btn)   btn.style.display = 'none';
-      if (panel) panel.style.display = 'none';
+    const res  = await apiGet(`/api/messages/task/${_discussTaskId}`);
+    const msgs = res.data || [];
+    if (!msgs.length) {
+      msgEl.innerHTML = '<p style="text-align:center;color:var(--text-muted);font-size:0.85rem;padding:1rem">No messages yet. Start the discussion!</p>';
       return;
     }
-    // Show the button in the streak bar
-    if (btn) { btn.style.display = 'inline-flex'; }
-    if (badge) badge.textContent = tasks.length;
-    // Keep panel closed on refresh unless already open
-    const isOpen = panel && panel.style.display !== 'none';
-    if (panel && !isOpen) panel.style.display = 'none';
-    const sLbl = { PENDING: '⭕ Pending', IN_PROGRESS: '🔄 In Progress', DONE: '✅ Done', COMPLETED: '✅ Done' };
-    list.innerHTML = tasks.map(t => `
-      <div class="task-card" style="margin-bottom:0.5rem;border-left:3px solid #a78bfa">
-        <div class="task-card-header">
-          <span class="task-title">⏰ ${esc(t.title)}</span>
-          <span class="task-status status-${(t.status||'pending').toLowerCase()}">${sLbl[t.status] || t.status}</span>
+    const wasAtBottom = msgEl.scrollHeight - msgEl.scrollTop - msgEl.clientHeight < 60;
+    msgEl.innerHTML = msgs.map(m => {
+      const mine = m.senderId === myId;
+      const time = m.createdAt ? (Array.isArray(m.createdAt)
+        ? `${String(m.createdAt[3]||0).padStart(2,'0')}:${String(m.createdAt[4]||0).padStart(2,'0')}`
+        : String(m.createdAt).slice(11,16)) : '';
+      return `<div class="insta-msg-row ${mine ? 'mine' : 'theirs'}">
+        <div class="insta-bubble ${mine ? 'mine' : ''}">
+          ${!mine ? `<div class="insta-bubble-sender">${esc(_userNameCache[m.senderId] || 'User')}</div>` : ''}
+          <div class="insta-bubble-text">${esc(m.content)}</div>
+          <div class="insta-bubble-time">${time}</div>
         </div>
-        <div class="task-meta">
-          <span>Daily @ <strong>${esc(t.recurringTime || '--:--')}</strong></span>
-          ${t.category ? `<span>${esc(t.category)}</span>` : ''}
-          ${t.collaboratorIds && t.collaboratorIds.length ? `<span>👥 ${t.collaboratorIds.length} collab(s)</span>` : ''}
-        </div>
-        <div style="display:flex;gap:0.4rem;padding:0.25rem 0.5rem 0.35rem">
-          <button class="btn-ghost btn-xs" onclick="collabCycleTaskStatus('${t.id}','${t.status||'PENDING'}')">🔄 Cycle Status</button>
-          <button class="btn-ghost btn-xs" onclick="openEditTask('${t.id}')">✏️ Edit</button>
-        </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
+    if (wasAtBottom) msgEl.scrollTop = msgEl.scrollHeight;
+  } catch (_) {}
+}
+
+async function sendTaskDiscussMessage() {
+  if (!_discussTaskId || !_discussPeerId) return;
+  const inp = document.getElementById('taskDiscussInput');
+  const content = (inp?.value || '').trim();
+  if (!content) return;
+  inp.value = '';
+  try {
+    await apiPost('/api/messages', {
+      recipientId: _discussPeerId,
+      content,
+      taskId:    _discussTaskId,
+      taskTitle: _discussTaskTitle,
+    });
+    await _loadTaskDiscussMessages();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function loadRecurringTasks() {
+  try {
+    const res = await apiGet('/api/tasks');
+    // Explicitly filter only recurring=true tasks client-side
+    const tasks = (res.data || []).filter(t => t.recurring === true);
+    const btn    = document.getElementById('dailyRoutineStreakBtn');
+    if (btn) btn.style.display = 'none'; // panel removed from UI
+    if (!tasks.length) return;
+    // Update the view-mode if we have daily tasks — just keep sidebar-free; tasks visible via Daily tab
   } catch (_err) { /* silent */ }
 }
 
@@ -3025,5 +3710,349 @@ async function submitCollabProgress() {
     document.getElementById('collabProgressModal').classList.add('hidden');
     toast('Progress saved ✅', 'success');
     loadCollabTasks();
+
+    // ---- Issue #9: Sync collab % update back to main task ----
+    // Reload main task list so the owner's task card reflects collaborator progress
+    if (typeof loadTasks === 'function') loadTasks();
   } catch (err) { toast(err.message || 'Failed to save progress', 'error'); }
 }
+
+// ==========================================================================
+// SETTINGS MODAL — Issue #13 (Notification settings, Share, Delete Account)
+// ==========================================================================
+
+function openSettingsModal() {
+  // Pre-populate current preferences from localStorage
+  const prefs = _loadNotifPrefs();
+  const dailyEl = document.getElementById('settingsDailySummaryTime');
+  const pushEl  = document.getElementById('settingsEnablePush');
+  const emailEl = document.getElementById('settingsEnableEmail');
+  const waEl    = document.getElementById('settingsEnableWhatsApp');
+  if (dailyEl) dailyEl.value   = prefs.dailySummaryTime || '08:00';
+  if (pushEl)  pushEl.checked  = prefs.enablePush  !== false;
+  if (emailEl) emailEl.checked = prefs.enableEmail !== false;
+  if (waEl)    waEl.checked    = prefs.enableWhatsApp === true;
+  openModal('settingsModal');
+}
+
+function _loadNotifPrefs() {
+  try { return JSON.parse(localStorage.getItem('notifPrefs') || '{}'); } catch { return {}; }
+}
+
+async function saveNotificationSettings() {
+  const prefs = {
+    dailySummaryTime: document.getElementById('settingsDailySummaryTime')?.value || '08:00',
+    enablePush:       document.getElementById('settingsEnablePush')?.checked ?? true,
+    enableEmail:      document.getElementById('settingsEnableEmail')?.checked ?? true,
+    enableWhatsApp:   document.getElementById('settingsEnableWhatsApp')?.checked ?? false,
+  };
+  localStorage.setItem('notifPrefs', JSON.stringify(prefs));
+
+  // Persist to backend (best-effort — extend User model later for full server-side prefs)
+  try {
+    await apiPatch('/api/users/me/notification-prefs', prefs);
+  } catch (_) { /* endpoint may not exist yet; local-only save is still useful */ }
+
+  toast('Notification preferences saved ✅', 'success');
+}
+
+// ==========================================================================
+// SHARE WITH FRIENDS — Issue #5 (Web Share API + Referral Link)
+// ==========================================================================
+
+async function shareApp() {
+  const shareUrl  = window.location.origin;
+  const shareText = 'Check out SMART TODO LIST — AI-powered tasks, goals, fitness & more!';
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'SMART TODO LIST', text: shareText, url: shareUrl });
+      toast('Shared! 🎉', 'success');
+    } catch (err) {
+      if (err.name !== 'AbortError') copyReferralLink();
+    }
+  } else {
+    copyReferralLink();
+  }
+}
+
+function copyReferralLink() {
+  const userId  = localStorage.getItem('userId') || '';
+  const base    = window.location.origin;
+  const link    = userId ? `${base}/register.html?ref=${userId}` : `${base}/register.html`;
+  const boxEl   = document.getElementById('referralLinkBox');
+  const textEl  = document.getElementById('referralLinkText');
+  if (textEl) textEl.textContent = link;
+  if (boxEl)  boxEl.classList.remove('hidden');
+  navigator.clipboard.writeText(link)
+    .then(() => toast('Invite link copied! 📋', 'success'))
+    .catch(() => toast('Link: ' + link));
+}
+
+// ==========================================================================
+// DELETE ACCOUNT — Issue #2
+// ==========================================================================
+
+function openDeleteAccountModal() {
+  // close settings first
+  document.getElementById('settingsModal')?.classList.add('hidden');
+  document.getElementById('deleteAccountPassword').value = '';
+  document.getElementById('deleteAccountPhrase').value   = '';
+  openModal('deleteAccountModal');
+}
+
+async function confirmDeleteAccount() {
+  const password = document.getElementById('deleteAccountPassword')?.value || '';
+  const phrase   = document.getElementById('deleteAccountPhrase')?.value?.trim() || '';
+  const btn      = document.getElementById('confirmDeleteAccountBtn');
+
+  if (!password) { toast('Please enter your password.', 'error'); return; }
+  if (phrase !== 'DELETE MY ACCOUNT') {
+    toast("Type exactly: DELETE MY ACCOUNT", 'error');
+    return;
+  }
+
+  if (!confirm('⚠️ This PERMANENTLY deletes your account and all data.\nAre you absolutely sure?')) return;
+
+  btn.disabled = true;
+  btn.textContent = 'Deleting…';
+  try {
+    const token = localStorage.getItem('token');
+    const res = await fetch('/api/users/me', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ password, confirmPhrase: phrase })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.message || 'Deletion failed');
+    toast('Account deleted. Goodbye! 👋', 'success');
+    setTimeout(() => { localStorage.clear(); window.location.href = 'register.html'; }, 1800);
+  } catch (err) {
+    toast(err.message || 'Failed to delete account.', 'error');
+    btn.disabled = false;
+    btn.textContent = 'Delete Permanently';
+  }
+}
+
+// ==========================================================================
+// COMPLETED TASKS — Issue #10 (auto-separate section)
+// ==========================================================================
+
+// Patch renderTasks to split active vs completed
+const _originalRenderTasks = renderTasks;
+function renderTasks(tasks) {
+  const doneTasks   = tasks.filter(t => t.status === 'DONE' || t.status === 'COMPLETED');
+  const activeTasks = tasks.filter(t => t.status !== 'DONE' && t.status !== 'COMPLETED');
+
+  // Render active tasks normally in the existing container
+  const el = document.getElementById('taskList');
+  if (!tasks.length) {
+    const msgs = { today: 'No tasks for today. Create one or switch to \u201cAll\u201d.', daily: 'No daily recurring tasks yet.', all: 'No tasks yet. Create your first one!' };
+    el.innerHTML = `<p class="loading">${msgs[_taskViewMode] || 'No tasks found.'}</p>`;
+    return;
+  }
+
+  // Group active by section
+  const groups = {};
+  activeTasks.forEach(t => {
+    const sec = (t.section && t.section.trim()) ? t.section.trim() : 'General';
+    if (!groups[sec]) groups[sec] = [];
+    groups[sec].push(t);
+  });
+
+  Object.values(groups).forEach(arr => arr.sort((a, b) => {
+    const pa = PRIORITY_ORDER[a.priority] ?? 4;
+    const pb = PRIORITY_ORDER[b.priority] ?? 4;
+    return pa !== pb ? pa - pb : (a.title || '').localeCompare(b.title || '');
+  }));
+
+  const sectionKeys = Object.keys(groups).sort((a, b) => {
+    if (a === 'General') return 1;
+    if (b === 'General') return -1;
+    return a.localeCompare(b);
+  });
+
+  let html = activeTasks.length === 0
+    ? '<p class="loading" style="color:var(--text-muted)">All tasks are completed! 🎉</p>'
+    : sectionKeys.map(sec => `
+        <div class="task-section-group">
+          ${sectionKeys.length > 1 || sec !== 'General' ? `<div class="task-section-label">${esc(sec)}</div>` : ''}
+          <div class="card-grid">${groups[sec].map(t => renderTaskCard(t)).join('')}</div>
+        </div>`).join('');
+
+  // Completed section (collapsible)
+  if (doneTasks.length) {
+    const isOpen = localStorage.getItem('completedOpen') !== 'false';
+    html += `
+      <div class="completed-tasks-section">
+        <div class="section-toggle-hd" onclick="toggleCompletedSection(this)">
+          <span>${isOpen ? '▾' : '▸'}</span>
+          <span>Completed</span>
+          <span class="completed-count-badge">${doneTasks.length}</span>
+        </div>
+        <div id="completedTasksBody" style="display:${isOpen ? 'block' : 'none'}">
+          <div class="card-grid">${doneTasks.map(t => renderTaskCard(t)).join('')}</div>
+        </div>
+      </div>`;
+  }
+
+  el.innerHTML = html;
+}
+
+function toggleCompletedSection(hd) {
+  const body  = document.getElementById('completedTasksBody');
+  const arrow = hd.querySelector('span:first-child');
+  if (!body) return;
+  const open = body.style.display !== 'none';
+  body.style.display = open ? 'none' : 'block';
+  if (arrow) arrow.textContent = open ? '▸' : '▾';
+  localStorage.setItem('completedOpen', String(!open));
+}
+
+// ==========================================================================
+// TASK CATEGORY DROPDOWN — Issue #12 (defaults + "Other" freeform)
+// ==========================================================================
+
+const TASK_CATEGORY_DEFAULTS = [
+  'Work', 'Personal', 'Health & Fitness', 'Education', 'Finance',
+  'Shopping', 'Home', 'Social', 'Creative', 'Travel'
+];
+
+function upgradeTaskCategoryInput() {
+  const oldInput = document.getElementById('taskCategory');
+  if (!oldInput || oldInput.tagName === 'SELECT') return; // already upgraded
+
+  const parent  = oldInput.parentElement;
+  const wrapper = document.createElement('div');
+  wrapper.className = 'task-category-wrap';
+
+  const select = document.createElement('select');
+  select.id = 'taskCategorySelect';
+  select.innerHTML =
+    `<option value="">— Select Category —</option>` +
+    TASK_CATEGORY_DEFAULTS.map(c => `<option value="${c}">${c}</option>`).join('') +
+    `<option value="__OTHER__">Other…</option>`;
+
+  const freeInput = document.createElement('input');
+  freeInput.type        = 'text';
+  freeInput.id          = 'taskCategory';         // keep original ID for form handler
+  freeInput.placeholder = 'Enter custom category…';
+  freeInput.className   = 'form-control';
+  freeInput.id          = 'taskCategoryOtherInput';
+  freeInput.style.cssText = 'display:none';
+
+  select.addEventListener('change', () => {
+    if (select.value === '__OTHER__') {
+      freeInput.style.display = 'block';
+      freeInput.focus();
+    } else {
+      freeInput.style.display = 'none';
+      // Mirror value into freeInput so form handler still reads "taskCategory"
+      freeInput.value = select.value;
+    }
+  });
+
+  // Intercept form submission to resolve final category value
+  document.getElementById('taskForm')?.addEventListener('submit', () => {
+    if (select.value !== '__OTHER__') {
+      freeInput.value = select.value || '';
+    }
+    // rename freeInput to "taskCategory" for the existing form handler
+    freeInput.id = 'taskCategory';
+    select.id    = 'taskCategorySelect_hidden';
+  }, { once: false });
+
+  wrapper.appendChild(select);
+  wrapper.appendChild(freeInput);
+  parent.replaceChild(wrapper, oldInput);
+}
+
+// Sync category select when editing an existing task
+function syncTaskCategorySelect(categoryValue) {
+  const sel = document.getElementById('taskCategorySelect');
+  if (!sel) return;
+  const match = TASK_CATEGORY_DEFAULTS.includes(categoryValue);
+  if (match) {
+    sel.value = categoryValue;
+    const fi = document.getElementById('taskCategoryOtherInput') || document.getElementById('taskCategory');
+    fi.style.display = 'none';
+    fi.value = categoryValue;
+  } else if (categoryValue) {
+    sel.value = '__OTHER__';
+    const fi = document.getElementById('taskCategoryOtherInput') || document.getElementById('taskCategory');
+    fi.style.display = 'block';
+    fi.value = categoryValue;
+  } else {
+    sel.value = '';
+  }
+}
+
+// Initialize on DOM ready
+document.addEventListener('DOMContentLoaded', () => {
+  upgradeTaskCategoryInput();
+});
+
+// ==========================================================================
+// IMPROVED COLLAB MESSAGE RENDERING — Issue #7 & #12
+// ==========================================================================
+
+function renderCollabMessages(messages, currentUserId, containerEl) {
+  if (!containerEl) return;
+  if (!messages || !messages.length) {
+    containerEl.innerHTML = '<p class="loading">No messages yet. Start the conversation!</p>';
+    return;
+  }
+
+  let lastSenderId = null;
+  containerEl.innerHTML = messages.map(m => {
+    const isMe   = m.senderId === currentUserId;
+    const cls    = isMe ? 'mine' : 'theirs';
+    const initials = ((m.senderName || m.senderId || '?').trim().charAt(0)).toUpperCase();
+    const showHeader = m.senderId !== lastSenderId;
+    lastSenderId = m.senderId;
+
+    const ts = m.createdAt
+      ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : '';
+
+    return `
+      <div class="collab-msg-item ${isMe ? 'flex-row-reverse' : ''}">
+        ${!isMe ? `<div class="collab-avatar">${esc(initials)}</div>` : ''}
+        <div>
+          ${showHeader && !isMe ? `<div class="bubble-sender">${esc(m.senderName || 'User')}</div>` : ''}
+          <div class="collab-msg-body chat-bubble ${cls}">
+            <div class="collab-msg-text">${esc(m.content || '')}</div>
+            <div class="collab-msg-time bubble-ts">${ts}</div>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+  containerEl.scrollTop = containerEl.scrollHeight;
+}
+
+// ==========================================================================
+// PWA INSTALL BANNER FIX — Issue #4
+// ==========================================================================
+// The banner is already correctly hidden when standalone. Additionally check
+// localStorage so if user dismissed it previously, never show again.
+(function patchInstallBanner() {
+  const dismissed = localStorage.getItem('pwaInstallDismissed') === 'true';
+  if (dismissed || _isStandalone) {
+    const btn = document.getElementById('installBtn');
+    if (btn) btn.classList.add('hidden');
+  }
+
+  // Also listen for install prompt dismissal by user
+  const origInstallClick = document.getElementById('installBtn');
+  if (origInstallClick) {
+    origInstallClick.addEventListener('click', async function handler() {
+      if (!_deferredInstallPrompt) return;
+      _deferredInstallPrompt.prompt();
+      const { outcome } = await _deferredInstallPrompt.userChoice;
+      if (outcome === 'dismissed') {
+        localStorage.setItem('pwaInstallDismissed', 'true');
+        origInstallClick.classList.add('hidden');
+      }
+      _deferredInstallPrompt = null;
+    }, { once: true }); // replace original listener
+  }
+})();

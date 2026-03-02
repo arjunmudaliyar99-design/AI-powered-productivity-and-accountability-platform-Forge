@@ -9,4 +9,6 @@ import java.util.Optional;
 @Repository
 public interface UserStreakRepository extends MongoRepository<UserStreak, String> {
     Optional<UserStreak> findByUserId(String userId);
+
+    void deleteByUserId(String userId);
 }

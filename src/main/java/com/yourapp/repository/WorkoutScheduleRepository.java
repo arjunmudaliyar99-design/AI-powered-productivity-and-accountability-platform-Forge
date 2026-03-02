@@ -14,4 +14,6 @@ public interface WorkoutScheduleRepository extends MongoRepository<WorkoutSchedu
     Optional<WorkoutSchedule> findByUserIdAndWeekStartDate(String userId, LocalDate weekStartDate);
 
     List<WorkoutSchedule> findByUserIdOrderByWeekStartDateDesc(String userId);
+
+    void deleteAllByUserId(String userId);
 }

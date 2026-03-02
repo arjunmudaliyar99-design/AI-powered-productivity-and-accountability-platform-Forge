@@ -16,4 +16,6 @@ public interface FocusSessionRepository extends MongoRepository<FocusSession, St
     List<FocusSession> findByCompletedFalseAndExpiredFalseAndEndTimeBefore(LocalDateTime threshold);
 
     List<FocusSession> findByUserIdAndCompletedTrue(String userId);
+
+    void deleteAllByUserId(String userId);
 }

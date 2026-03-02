@@ -27,6 +27,15 @@ public class Message {
 
     private String content;
 
+    /**
+     * Optional — when set, this message belongs to a task-specific discussion thread.
+     * Messages with a taskId are task discussions; without taskId they are direct messages.
+     */
+    private String taskId;
+
+    /** Human-readable task title stored for display without extra lookups. */
+    private String taskTitle;
+
     @Builder.Default
     private boolean read = false;
 

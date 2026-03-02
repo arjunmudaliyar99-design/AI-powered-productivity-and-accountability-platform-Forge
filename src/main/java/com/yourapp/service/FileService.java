@@ -118,4 +118,18 @@ public class FileService {
         Files.deleteIfExists(path);
         fileMetadataRepository.deleteByIdAndUserId(fileId, userId);
     }
+
+    /** Deletes all uploaded files (disk + metadata) belonging to a user. */
+    public void deleteAllFilesForUser(String userId) {
+        List<FileMetadata> files = fileMetadataRepository.findByUserIdOrderByUploadedAtDesc(userId);
+        for (FileMetadata f : files) {
+            try {
+                if (f.getFilePath() != null) {
+                    Files.deleteIfExists(Paths.get(f.getFilePath()));
+                }
+            } catch (IOException e) {
+                log.warn("Could not delete file {} for user {}: {}", f.getFilePath(), userId, e.getMessage());
+            }
+        }
+    }
 }

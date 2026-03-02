@@ -24,6 +24,7 @@
       <span id="userGreeting" class="user-greeting"></span>
       <button id="calendarFab" class="btn-icon-header" title="Open Calendar" onclick="openCalendarOverlay()">&#x1F4C5;</button>
       <button id="themeToggleBtn" class="btn-icon-header" title="Toggle Day/Night mode" onclick="toggleTheme()">&#x1F31E;</button>
+      <button id="settingsBtn" class="btn-icon-header" title="Settings" onclick="openSettingsModal()">&#x2699;&#xFE0F;</button>
       <button id="installBtn" class="btn-install hidden">Install</button>
       <button id="logoutBtn" class="btn-logout">Logout</button>
     </div>
@@ -41,14 +42,6 @@
         <span class="streak-sep">|</span>
         <button class="btn-ghost btn-xs" onclick="openFocusModal()">&#x23F1; Focus</button>
         <button class="btn-ghost btn-xs" onclick="openWeeklyReport()">&#x1F4CA; Report</button>
-        <button class="btn-ghost btn-xs daily-streak-btn" id="dailyRoutineStreakBtn" onclick="toggleDailyRoutines()" style="display:none">
-          &#x23F0; Daily <span id="dailyRoutinesCount" class="daily-streak-pill">0</span>
-        </button>
-      </div>
-
-      <!-- Daily Routines panel (below streak widget) -->
-      <div id="dailyRoutinesSection" class="daily-bar-body daily-panel-slide" style="display:none">
-        <div id="dailyRoutinesList"></div>
       </div>
       <div class="page-header">
         <h2>My Tasks</h2>
@@ -61,15 +54,16 @@
           <button id="clearTaskSearch" class="clear-search hidden" title="Clear">&#x2715;</button>
         </div>
         <div class="filter-bar">
+          <div class="task-view-tabs" id="taskViewTabs">
+            <button class="task-view-tab active" data-view="today">📅 Today</button>
+            <button class="task-view-tab" data-view="daily">⏰ Daily</button>
+            <button class="task-view-tab" data-view="all">📋 All</button>
+          </div>
           <select id="taskStatusFilter">
             <option value="">All Status</option>
             <option value="PENDING">Pending</option>
             <option value="IN_PROGRESS">In Progress</option>
-            <option value="DONE">Done</option>
-          </select>
-          <select id="taskSectionFilter">
-            <option value="">All Sections</option>
-            <option value="__DAILY__">📅 Daily Tasks</option>
+            <option value="COMPLETED">Completed</option>
           </select>
         </div>
       </div>
@@ -334,101 +328,101 @@
       </div>
     </section>
 
-    <!-- DAILY NOTES TAB -->
+    <!-- NOTES TAB — Google Keep-style multi-note system -->
     <section id="tab-notes" class="tab-content">
-      <div class="page-header"><h2>&#x1F4D3; Daily Notes</h2></div>
-
-      <!-- Date navigator -->
-      <div class="note-date-nav">
-        <button class="note-nav-btn" onclick="noteDatePrev()">&#x2039;</button>
-        <span id="noteCurrentDate" class="note-date-label">Today</span>
-        <button class="note-nav-btn" onclick="noteDateNext()">&#x203A;</button>
-        <button class="note-today-btn" onclick="noteTodayJump()" title="Jump to today">Today</button>
+      <div class="page-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem">
+        <h2>&#x1F4D2; Notes</h2>
+        <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
+          <input type="text" id="keepNoteSearch" placeholder="&#x1F50D; Search notes…"
+                 class="note-search-input" style="max-width:200px" oninput="filterKeepNotes(this.value)"/>
+          <button class="btn-primary btn-sm" onclick="openNewNoteEditor()">&#x2B; New Note</button>
+        </div>
       </div>
 
-      <!-- Note editor -->
-      <div class="note-editor-wrap">
-        <textarea id="noteContent" class="note-editor"
-          placeholder="Write your thoughts, reflections, or anything you want to remember about today…"
-          oninput="onNoteInput()"></textarea>
+      <!-- Inline editor panel (hidden by default, slides in) -->
+      <div id="keepNoteEditorWrap" class="keep-editor-wrap hidden">
+        <div class="keep-editor-card" id="keepEditorCard">
+          <input type="text" id="keepNoteTitle" class="keep-editor-title"
+                 placeholder="Title" oninput="onKeepNoteInput()"/>
+          <textarea id="keepNoteContent" class="keep-editor-body"
+                    placeholder="Take a note…" oninput="onKeepNoteInput()"></textarea>
 
-        <!-- Phase 7: Energy & Sleep -->
-        <div class="note-meta-row">
-          <label class="note-meta-lbl">Energy
-            <select id="noteEnergy" onchange="onNoteInput()">
-              <option value="">—</option>
-              <option value="1">1 - Exhausted</option>
-              <option value="2">2</option>
-              <option value="3">3 - Low</option>
-              <option value="4">4</option>
-              <option value="5">5 - Neutral</option>
-              <option value="6">6</option>
-              <option value="7">7 - Good</option>
-              <option value="8">8</option>
-              <option value="9">9 - Great</option>
-              <option value="10">10 - Peak</option>
-            </select>
-          </label>
-          <label class="note-meta-lbl">Sleep (hrs)
-            <input type="number" id="noteSleep" min="0" max="24" step="0.5"
-                   placeholder="e.g. 7.5" onchange="onNoteInput()" style="width:90px"/>
-          </label>
-          <label class="note-meta-lbl">Mood
-            <select id="noteMoodSelect" onchange="onNoteInput()">
-              <option value="">—</option>
-              <option value="HAPPY">😊 Happy</option>
-              <option value="GOOD">🙂 Good</option>
-              <option value="NEUTRAL">😐 Neutral</option>
-              <option value="TIRED">😴 Tired</option>
-              <option value="STRESSED">😤 Stressed</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="note-editor-footer">
-          <span id="noteSaveIndicator" class="note-save-indicator" style="opacity:0">&#x2713; Saved</span>
-          <div style="display:flex;gap:0.5rem;align-items:center">
-            <button class="btn-icon" onclick="deleteNote()" title="Delete note">&#x1F5D1;</button>
-            <button class="btn-primary btn-sm" onclick="saveNote()">Save</button>
+          <div class="keep-editor-footer">
+            <!-- Color palette -->
+            <div class="keep-color-palette">
+              <button class="color-dot" style="background:#fff" onclick="setNoteColor('',this)" title="Default"></button>
+              <button class="color-dot" style="background:#fff9c4" onclick="setNoteColor('#fff9c4',this)" title="Yellow"></button>
+              <button class="color-dot" style="background:#d7aefb" onclick="setNoteColor('#d7aefb',this)" title="Purple"></button>
+              <button class="color-dot" style="background:#aecbfa" onclick="setNoteColor('#aecbfa',this)" title="Blue"></button>
+              <button class="color-dot" style="background:#ccff90" onclick="setNoteColor('#ccff90',this)" title="Green"></button>
+              <button class="color-dot" style="background:#fdcfe8" onclick="setNoteColor('#fdcfe8',this)" title="Pink"></button>
+              <button class="color-dot" style="background:#e6c9a8" onclick="setNoteColor('#e6c9a8',this)" title="Brown"></button>
+            </div>
+            <div style="display:flex;gap:0.5rem;align-items:center">
+              <span id="keepNoteSaveIndicator" class="note-save-indicator" style="opacity:0">&#x2713; Saved</span>
+              <button class="btn-ghost btn-sm" onclick="closeNoteEditor()">Done</button>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- Search section -->
-      <div class="note-search-section">
-        <div class="note-search-hd">&#x1F50D; Search Notes</div>
-        <div class="note-search-bar">
-          <input type="text" id="noteSearchInput" placeholder="Search by keyword…" class="note-search-input"/>
-          <input type="date" id="noteSearchStart" class="note-search-date" title="From date"/>
-          <input type="date" id="noteSearchEnd" class="note-search-date" title="To date"/>
-          <button class="btn-primary btn-sm" onclick="searchNotes()">Search</button>
+      <!-- Pinned section -->
+      <div id="keepPinnedSection" class="keep-section hidden">
+        <div class="keep-section-label">&#x1F4CC; Pinned</div>
+        <div id="keepPinnedGrid" class="notes-grid"></div>
+      </div>
+
+      <!-- All other notes -->
+      <div id="keepOthersSection" class="keep-section">
+        <div id="keepSectionLabel" class="keep-section-label">&#x1F4CB; Notes</div>
+        <div id="notesGrid" class="notes-grid">
+          <div class="loading">Loading notes&hellip;</div>
         </div>
-        <div id="noteSearchResults" class="note-search-results"></div>
+      </div>
+
+      <!-- Empty state -->
+      <div id="keepEmptyState" class="keep-empty hidden">
+        <div style="font-size:3rem">&#x1F4D2;</div>
+        <p>Your notes appear here. Tap <strong>New Note</strong> to get started.</p>
       </div>
     </section>
 
-    <!-- PEOPLE TAB -->
+    <!-- PEOPLE TAB — Instagram-style chat -->
     <section id="tab-people" class="tab-content">
-      <div class="page-header"><h2>People &amp; Chat</h2></div>
-      <div class="people-search-bar">
-        <input type="text" id="userSearchInput" placeholder="Search by name or email&hellip;" autocomplete="off"/>
-        <button class="btn-primary btn-sm" onclick="searchUsers()">Search</button>
-      </div>
-      <div id="userSearchResults" class="user-search-results hidden"></div>
-      <div class="section-label" style="margin:1rem 0 0.5rem;font-weight:600;color:var(--text-secondary)">Conversations</div>
-      <div id="conversationsList" class="conversations-list">
-        <div class="loading">Loading&hellip;</div>
-      </div>
-      <!-- Chat Thread (hidden until opened) -->
-      <div id="chatThread" class="chat-thread hidden">
-        <div class="chat-thread-header">
-          <button class="btn-icon back-btn" onclick="closeThread()">&#x2190; Back</button>
-          <span id="chatThreadTitle" class="chat-thread-name"></span>
+
+      <!-- Conversation list view -->
+      <div id="peopleListView">
+        <div class="page-header" style="display:flex;align-items:center;justify-content:space-between">
+          <h2>&#x1F4AC; Messages</h2>
+          <button class="btn-ghost btn-xs" onclick="togglePeopleSearch()">&#x1F50D; New</button>
         </div>
-        <div id="threadMessages" class="chat-window"></div>
-        <div class="chat-input-bar">
-          <textarea id="threadInput" placeholder="Type a message&hellip;" rows="2"></textarea>
-          <button class="btn-primary" onclick="sendThreadMessage()">Send</button>
+        <div id="peopleSearchWrap" class="people-search-bar hidden">
+          <input type="text" id="userSearchInput" placeholder="Search by name or email&hellip;" autocomplete="off"/>
+          <button class="btn-primary btn-sm" onclick="searchUsers()">Find</button>
+        </div>
+        <div id="userSearchResults" class="user-search-results hidden"></div>
+        <div id="conversationsList" class="conversations-list insta-convo-list">
+          <div class="loading">Loading&hellip;</div>
+        </div>
+      </div>
+
+      <!-- Chat Thread (slides over list) -->
+      <div id="chatThread" class="chat-thread insta-chat hidden">
+        <div class="chat-thread-header insta-chat-header">
+          <button class="btn-icon back-btn" onclick="closeThread()">&#x2190;</button>
+          <div class="insta-chat-peer">
+            <div class="insta-peer-avatar" id="chatPeerAvatar">?</div>
+            <span id="chatThreadTitle" class="chat-thread-name"></span>
+          </div>
+          <div style="display:flex;gap:0.4rem">
+            <button class="btn-icon btn-xs" onclick="deleteCurrentChat()" title="Delete chat">&#x1F5D1;</button>
+            <button class="btn-icon btn-xs" onclick="removeCurrentConnection()" title="Remove connection">&#x1F6AB;</button>
+          </div>
+        </div>
+        <div id="threadMessages" class="chat-window insta-messages"></div>
+        <div class="chat-input-bar insta-input-bar">
+          <textarea id="threadInput" placeholder="Message…" rows="1"></textarea>
+          <button class="btn-primary insta-send-btn" onclick="sendThreadMessage()">&#x27A4;</button>
         </div>
       </div>
     </section>
@@ -552,14 +546,13 @@
             <input type="time" id="taskRecurringTime" value="08:00"/>
           </div>
         </div>
-        <!-- One-time Alarm -->
-        <div class="form-row" style="align-items:flex-end">
-          <div class="form-group">
-            <label>&#x23F0; Alarm Date &amp; Time <span style="font-weight:400;color:var(--text-secondary)">(one-time &mdash; sends email &amp; notification)</span></label>
-            <input type="datetime-local" id="taskAlarmTime"/>
-          </div>
-          <div class="form-group" style="justify-content:flex-end;padding-top:1.6rem">
-            <button type="button" class="btn-secondary btn-sm" onclick="document.getElementById('taskAlarmTime').value=''">Clear Alarm</button>
+        <!-- Multi-Reminder Notifications -->
+        <div class="form-group">
+          <label>⏰ Reminders <span style="font-weight:400;color:var(--text-secondary)">(Add multiple times — each sends a notification)</span></label>
+          <div id="reminderTimesList" class="reminder-times-list"></div>
+          <div class="reminder-add-row">
+            <input type="datetime-local" id="reminderTimeInput" class="form-control"/>
+            <button type="button" class="btn-secondary btn-sm" onclick="addReminderTime()">+ Add</button>
           </div>
         </div>
         <div class="form-group"><label>Link to Goal</label>
@@ -693,7 +686,24 @@
         </div>
         <div id="uniCalGrid" class="cal-grid"></div>
       </div>
-      <p class="cal-hint">&#9432; Highlighted days have scheduled or completed tasks. Click to view.</p>
+      <!-- Legend -->
+      <div class="cal-legend">
+        <span><span class="cal-dot cal-dot-task"></span> Tasks</span>
+        <span><span class="cal-dot cal-dot-workout"></span> Workouts</span>
+        <span><span class="cal-dot cal-dot-note"></span> Notes</span>
+        <span><span class="cal-dot cal-dot-goal"></span> Goals</span>
+      </div>
+      <!-- Task List Panel -->
+      <div class="cal-task-panel">
+        <div class="cal-task-tabs">
+          <button class="cal-task-tab active" data-tab="today" onclick="switchCalTab('today', this)">Today</button>
+          <button class="cal-task-tab" data-tab="upcoming" onclick="switchCalTab('upcoming', this)">Upcoming</button>
+          <button class="cal-task-tab" data-tab="all" onclick="switchCalTab('all', this)">All Tasks</button>
+        </div>
+        <div id="calTaskList" class="cal-task-list">
+          <div class="loading">Loading…</div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -744,14 +754,25 @@
     </div>
   </div>
 
-  <!-- ===== WEEKLY REPORT MODAL ===== -->
+  <!-- ===== WEEKLY / MONTHLY REPORT MODAL ===== -->
   <div id="weeklyReportModal" class="modal hidden">
-    <div class="modal-content" style="max-width:540px">
+    <div class="modal-content" style="max-width:580px">
       <div class="modal-header">
-        <h3>&#x1F4CA; Weekly Report</h3>
+        <h3>&#x1F4CA; Performance Report</h3>
         <button class="modal-close" onclick="closeWeeklyReport()">&#x2715;</button>
       </div>
       <div class="modal-body">
+        <!-- Period tabs -->
+        <div class="report-tab-bar">
+          <button id="reportTabWeekly"  class="report-tab active" onclick="switchReportTab('weekly')">&#x1F4C5; Weekly</button>
+          <button id="reportTabMonthly" class="report-tab"        onclick="switchReportTab('monthly')">&#x1F4C6; Monthly</button>
+        </div>
+        <!-- Week/Month navigation -->
+        <div class="report-nav">
+          <button class="btn-ghost btn-xs" onclick="reportPrev()">&#x2039;</button>
+          <span id="reportPeriodLabel" style="font-size:0.85rem;font-weight:600;color:var(--text-primary)"></span>
+          <button class="btn-ghost btn-xs" onclick="reportNext()">&#x203A;</button>
+        </div>
         <div id="weeklyReportBody">
           <div class="loading">Generating report…</div>
         </div>
@@ -770,5 +791,115 @@
 
   <script src="js/api.js"></script>
   <script src="js/dashboard.js"></script>
+
+  <!-- ===== SETTINGS MODAL ===== -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-content" style="max-width:480px">
+      <div class="modal-header">
+        <h3>&#x2699;&#xFE0F; Settings</h3>
+        <button class="modal-close" data-modal="settingsModal">&#x2715;</button>
+      </div>
+
+      <!-- Notification Settings -->
+      <div class="settings-section">
+        <h4 class="settings-section-title">&#x1F514; Notification Preferences</h4>
+        <div class="form-group">
+          <label>Daily Summary Time</label>
+          <input type="time" id="settingsDailySummaryTime" value="08:00"/>
+          <small class="form-hint">Receive your daily task summary at this time every day.</small>
+        </div>
+        <div class="form-group">
+          <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer">
+            <input type="checkbox" id="settingsEnablePush" style="width:auto;margin:0"/>
+            Enable Push Notifications
+          </label>
+        </div>
+        <div class="form-group">
+          <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer">
+            <input type="checkbox" id="settingsEnableEmail" style="width:auto;margin:0"/>
+            Enable Email Reminders
+          </label>
+        </div>
+        <div class="form-group">
+          <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer">
+            <input type="checkbox" id="settingsEnableWhatsApp" style="width:auto;margin:0"/>
+            Enable WhatsApp Reminders
+          </label>
+          <small class="form-hint">Requires a WhatsApp-linked phone number in your profile.</small>
+        </div>
+        <button class="btn-primary btn-sm" onclick="saveNotificationSettings()">Save Preferences</button>
+      </div>
+
+      <!-- Share App -->
+      <div class="settings-section" style="margin-top:1.25rem">
+        <h4 class="settings-section-title">&#x1F517; Share App with Friends</h4>
+        <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:0.75rem">Invite friends to join SMART TODO LIST and collaborate with them.</p>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+          <button class="btn-secondary btn-sm" onclick="shareApp()">&#x1F4E4; Share Link</button>
+          <button class="btn-secondary btn-sm" onclick="copyReferralLink()">&#x1F4CB; Copy Invite Link</button>
+        </div>
+        <div id="referralLinkBox" class="referral-link-box hidden">
+          <code id="referralLinkText"></code>
+          <button class="btn-icon" onclick="copyReferralLink()" title="Copy">&#x1F4CB;</button>
+        </div>
+      </div>
+
+      <!-- Danger Zone -->
+      <div class="settings-section danger-zone" style="margin-top:1.25rem">
+        <h4 class="settings-section-title danger-title">&#x26A0;&#xFE0F; Danger Zone</h4>
+        <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:0.75rem">
+          Permanently delete your account and all data. This action <strong>cannot be undone</strong>.
+        </p>
+        <button class="btn-danger" onclick="openDeleteAccountModal()">&#x1F5D1; Delete My Account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== DELETE ACCOUNT CONFIRMATION MODAL ===== -->
+  <div id="deleteAccountModal" class="modal hidden">
+    <div class="modal-content" style="max-width:400px">
+      <div class="modal-header">
+        <h3 style="color:var(--error)">&#x26A0;&#xFE0F; Delete Account</h3>
+        <button class="modal-close" data-modal="deleteAccountModal">&#x2715;</button>
+      </div>
+      <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:1rem;line-height:1.6">
+        This will permanently erase your account, all tasks, goals, notes, messages, fitness data, and files.
+        <strong style="color:var(--error)">This cannot be undone.</strong>
+      </p>
+      <div class="form-group">
+        <label>Current Password *</label>
+        <input type="password" id="deleteAccountPassword" placeholder="Enter your password" autocomplete="current-password"/>
+      </div>
+      <div class="form-group">
+        <label>Type <code>DELETE MY ACCOUNT</code> to confirm *</label>
+        <input type="text" id="deleteAccountPhrase" placeholder="DELETE MY ACCOUNT" autocomplete="off"/>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" data-modal="deleteAccountModal">Cancel</button>
+        <button class="btn-danger" id="confirmDeleteAccountBtn" onclick="confirmDeleteAccount()">Delete Permanently</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== TASK DISCUSS MODAL ===== -->
+  <div id="taskDiscussModal" class="modal hidden">
+    <div class="modal-content" style="max-width:480px;height:80vh;display:flex;flex-direction:column">
+      <div class="modal-header" style="flex-shrink:0">
+        <div>
+          <h3 id="taskDiscussTitle">💬 Task Discussion</h3>
+          <p id="taskDiscussSubtitle" style="font-size:0.78rem;color:var(--text-secondary);margin:0"></p>
+        </div>
+        <button class="modal-close" data-modal="taskDiscussModal">&#x2715;</button>
+      </div>
+      <div id="taskDiscussMessages" class="insta-messages" style="flex:1;overflow-y:auto;padding:0.75rem">
+        <div class="loading">Loading discussion…</div>
+      </div>
+      <div class="insta-input-bar" style="flex-shrink:0;border-top:1px solid var(--border);padding:0.6rem">
+        <input type="text" id="taskDiscussInput" class="insta-input" placeholder="Type a message…" onkeydown="if(event.key==='Enter')sendTaskDiscussMessage()"/>
+        <button class="insta-send-btn" onclick="sendTaskDiscussMessage()">&#x27A4;</button>
+      </div>
+    </div>
+  </div>
+
 </body>
 </html>

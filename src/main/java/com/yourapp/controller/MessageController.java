@@ -148,6 +148,8 @@ public class MessageController {
 
         String recipientId = body != null ? body.get("recipientId") : null;
         String content     = body != null ? body.get("content")     : null;
+        String taskId      = body != null ? body.get("taskId")      : null;
+        String taskTitle   = body != null ? body.get("taskTitle")   : null;
 
         if (recipientId == null || recipientId.isBlank()) {
             return ResponseEntity.badRequest().body(ApiResponse.error("recipientId is required"));
@@ -162,15 +164,59 @@ public class MessageController {
             return ResponseEntity.badRequest().body(ApiResponse.error("Recipient not found"));
         }
         try {
-            Message msg = Message.builder()
+            Message.MessageBuilder builder = Message.builder()
                     .senderId(me.getId())
                     .recipientId(recipientId)
-                    .content(content.trim())
-                    .build();
-            return ResponseEntity.ok(ApiResponse.success("Message sent", messageRepository.save(msg)));
+                    .content(content.trim());
+            if (taskId != null && !taskId.isBlank()) {
+                builder.taskId(taskId).taskTitle(taskTitle);
+            }
+            return ResponseEntity.ok(ApiResponse.success("Message sent", messageRepository.save(builder.build())));
         } catch (Exception ex) {
             log.error("Error sending message from {} to {}: {}", me.getId(), recipientId, ex.getMessage(), ex);
             return ResponseEntity.internalServerError().body(ApiResponse.error("Failed to send message"));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Get task-scoped discussion thread for a specific task
+    // -----------------------------------------------------------------------
+    @GetMapping("/task/{taskId}")
+    public ResponseEntity<ApiResponse<List<Message>>> getTaskThread(
+            @AuthenticationPrincipal User me,
+            @PathVariable String taskId) {
+        if (me == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(ApiResponse.error("Not authenticated"));
+        try {
+            List<Message> msgs = messageRepository.findByTaskIdOrderByCreatedAtAsc(taskId);
+            if (msgs == null) msgs = Collections.emptyList();
+            // Mark incoming as read
+            msgs.stream()
+                    .filter(m -> me.getId().equals(m.getRecipientId()) && !m.isRead())
+                    .forEach(m -> { m.setRead(true); messageRepository.save(m); });
+            return ResponseEntity.ok(ApiResponse.success(msgs));
+        } catch (Exception ex) {
+            log.error("Error loading task thread taskId={}: {}", taskId, ex.getMessage(), ex);
+            return ResponseEntity.internalServerError().body(ApiResponse.error("Could not load task discussion"));
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Delete conversation
+    // -----------------------------------------------------------------------
+    @DeleteMapping("/conversation/{peerId}")
+    public ResponseEntity<ApiResponse<Void>> deleteConversation(
+            @AuthenticationPrincipal User me,
+            @PathVariable String peerId) {
+        if (me == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(ApiResponse.error("Not authenticated"));
+        try {
+            messageRepository.deleteAllBySenderIdAndRecipientIdOrSenderIdAndRecipientId(
+                    me.getId(), peerId, peerId, me.getId());
+            return ResponseEntity.ok(ApiResponse.success(null));
+        } catch (Exception ex) {
+            log.error("Error deleting conversation between {} and {}: {}", me.getId(), peerId, ex.getMessage());
+            return ResponseEntity.internalServerError().body(ApiResponse.error("Failed to delete conversation"));
         }
     }
 

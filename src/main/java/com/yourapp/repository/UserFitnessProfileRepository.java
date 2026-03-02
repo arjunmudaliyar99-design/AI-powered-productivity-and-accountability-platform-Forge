@@ -10,4 +10,6 @@ import java.util.Optional;
 public interface UserFitnessProfileRepository extends MongoRepository<UserFitnessProfile, String> {
 
     Optional<UserFitnessProfile> findByUserId(String userId);
+
+    void deleteByUserId(String userId);
 }

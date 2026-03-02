@@ -13,4 +13,6 @@ public interface UserAchievementRepository extends MongoRepository<UserAchieveme
     Optional<UserAchievement> findByUserIdAndAchievementId(String userId, String achievementId);
     boolean existsByUserIdAndAchievementId(String userId, String achievementId);
     long countByUserId(String userId);
+
+    void deleteAllByUserId(String userId);
 }

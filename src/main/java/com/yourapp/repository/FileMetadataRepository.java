@@ -20,4 +20,6 @@ public interface FileMetadataRepository extends MongoRepository<FileMetadata, St
 
     /** Files shared with the given user as a collaborator. */
     List<FileMetadata> findByCollaboratorIdsContaining(String userId);
+
+    void deleteAllByUserId(String userId);
 }

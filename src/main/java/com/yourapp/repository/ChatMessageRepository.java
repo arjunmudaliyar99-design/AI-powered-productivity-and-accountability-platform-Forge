@@ -17,4 +17,6 @@ public interface ChatMessageRepository extends MongoRepository<ChatMessage, Stri
     List<ChatMessage> findTop20ByUserIdAndSessionIdOrderByTimestampDesc(String userId, String sessionId);
 
     void deleteByUserIdAndSessionId(String userId, String sessionId);
+
+    void deleteAllByUserId(String userId);
 }

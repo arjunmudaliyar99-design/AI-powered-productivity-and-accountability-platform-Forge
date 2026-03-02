@@ -4,7 +4,7 @@
    from the mobile home screen even with no internet.
    ============================================================ */
 
-const CACHE_NAME = 'ai-execution-v2';
+const CACHE_NAME = 'ai-execution-v10';
 
 // Static assets to pre-cache on install (the "app shell")
 const PRECACHE_URLS = [
@@ -31,7 +31,7 @@ self.addEventListener('install', event => {
   self.skipWaiting();
 });
 
-// ---- Activate: clean up old caches ----
+// ---- Activate: clean up old caches and notify clients of update ----
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys =>
@@ -40,7 +40,12 @@ self.addEventListener('activate', event => {
           .filter(key => key !== CACHE_NAME)
           .map(key => caches.delete(key))
       )
-    )
+    ).then(() => {
+      // Notify all open tabs that a new version is live
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+        clients.forEach(client => client.postMessage({ type: 'APP_UPDATED', version: CACHE_NAME }));
+      });
+    })
   );
   self.clients.claim();
 });

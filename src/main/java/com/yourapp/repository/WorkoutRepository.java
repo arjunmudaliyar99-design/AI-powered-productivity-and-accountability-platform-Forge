@@ -33,5 +33,7 @@ public interface WorkoutRepository extends MongoRepository<Workout, String> {
 
     // Phase 10 — achievement counts
     long countByUserIdAndStatus(String userId, WorkoutStatus status);
+
+    void deleteAllByUserId(String userId);
 }
 

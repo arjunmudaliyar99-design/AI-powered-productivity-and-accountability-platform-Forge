@@ -25,4 +25,6 @@ public interface DailyNoteRepository extends MongoRepository<DailyNote, String> 
     List<DailyNote> findByIdInAndDeletedFalse(List<String> ids);
 
     boolean existsByUserIdAndDate(String userId, LocalDate date);
+
+    void deleteAllByUserId(String userId);
 }
