@@ -38,6 +38,14 @@ public class NotificationService {
      * @param type    arbitrary type label e.g. "REMINDER", "TIMEOUT", "SYSTEM"
      */
     public void sendNotification(User user, String message, String type) {
+        sendNotificationWithTitle(user, message, friendlyTitle(type), type);
+    }
+
+    /**
+     * Like sendNotification but uses a custom human-readable push title
+     * instead of the raw type string.
+     */
+    public void sendNotificationWithTitle(User user, String message, String pushTitle, String type) {
         if (user == null) {
             log.warn("NOTIFICATION_SKIP reason=null_user type={}", type);
             return;
@@ -55,21 +63,21 @@ public class NotificationService {
                 boolean sent = sendViaWhatsApp(user, message);
                 if (!sent) {
                     log.warn("NOTIFICATION_FALLBACK from=WHATSAPP to=IN_APP userId={}", user.getId());
-                    saveInApp(user, message, type, NotificationChannel.IN_APP);
+                    saveInAppWithTitle(user, message, type, NotificationChannel.IN_APP, pushTitle);
                 } else {
-                    saveInApp(user, message, type, NotificationChannel.WHATSAPP);
+                    saveInAppWithTitle(user, message, type, NotificationChannel.WHATSAPP, pushTitle);
                 }
             }
             case EMAIL -> {
                 boolean sent = sendViaEmail(user, message);
                 if (!sent) {
                     log.warn("NOTIFICATION_FALLBACK from=EMAIL to=IN_APP userId={}", user.getId());
-                    saveInApp(user, message, type, NotificationChannel.IN_APP);
+                    saveInAppWithTitle(user, message, type, NotificationChannel.IN_APP, pushTitle);
                 } else {
-                    saveInApp(user, message, type, NotificationChannel.EMAIL);
+                    saveInAppWithTitle(user, message, type, NotificationChannel.EMAIL, pushTitle);
                 }
             }
-            default -> saveInApp(user, message, type, NotificationChannel.IN_APP);
+            default -> saveInAppWithTitle(user, message, type, NotificationChannel.IN_APP, pushTitle);
         }
     }
 
@@ -107,6 +115,25 @@ public class NotificationService {
     }
 
     private void saveInApp(User user, String message, String type, NotificationChannel channel) {
+        saveInAppWithTitle(user, message, type, channel, friendlyTitle(type));
+    }
+
+    private static String friendlyTitle(String type) {
+        if (type == null) return "Smart Todo";
+        return switch (type) {
+            case "REMINDER"       -> "⏰ Task Reminder";
+            case "DAILY_SUMMARY"  -> "📋 Daily Summary";
+            case "DEADLINE"       -> "🚨 Deadline Approaching";
+            case "ALARM"          -> "⏰ Task Alarm";
+            case "TIMEOUT"        -> "⚠️ Task Overdue";
+            case "GOAL_MILESTONE" -> "🏆 Goal Milestone";
+            case "COLLAB"         -> "👥 Collaboration Update";
+            case "SYSTEM"         -> "🔔 Smart Todo";
+            default               -> "🔔 " + type.replace("_", " ");
+        };
+    }
+
+    private void saveInAppWithTitle(User user, String message, String type, NotificationChannel channel, String pushTitle) {
         try {
             Notification notification = Notification.builder()
                     .userId(user.getId())
@@ -117,8 +144,8 @@ public class NotificationService {
                     .build();
             notificationRepository.save(notification);
             log.info("NOTIFICATION_SAVED userId={} type={} channel={}", user.getId(), type, channel);
-            // Also fire a Web Push so the alert appears even when the tab is closed
-            webPushService.sendPush(user.getId(), type, message);
+            // Fire Web Push with the human-readable title
+            webPushService.sendPush(user.getId(), pushTitle, message);
         } catch (Exception e) {
             log.error("NOTIFICATION_SAVE_FAIL userId={} error={}", user.getId(), e.getMessage());
         }

@@ -121,10 +121,25 @@ public class ReminderScheduler {
 
                 if (pendingTasks.isEmpty()) continue;
 
+                // Time-aware greeting
+                int hour = nowTime.getHour();
+                String greeting;
+                String greetEmoji;
+                if (hour >= 5 && hour < 12) {
+                    greeting = "Good Morning";  greetEmoji = "🌅";
+                } else if (hour >= 12 && hour < 17) {
+                    greeting = "Good Afternoon"; greetEmoji = "☀️";
+                } else if (hour >= 17 && hour < 21) {
+                    greeting = "Good Evening";  greetEmoji = "🌆";
+                } else {
+                    greeting = "Hey";           greetEmoji = "🌙";
+                }
+
                 StringBuilder sb = new StringBuilder();
-                sb.append("🌅 Good Morning, ").append(user.getFullName()).append("!\n\n");
+                sb.append(greetEmoji).append(" ").append(greeting).append(", ")
+                  .append(user.getFullName()).append("!\n\n");
                 sb.append("📋 You have ").append(pendingTasks.size())
-                  .append(" pending task(s) today:\n\n");
+                  .append(" pending task(s):\n\n");
 
                 int limit = Math.min(pendingTasks.size(), 5);
                 for (int i = 0; i < limit; i++) {
@@ -136,11 +151,13 @@ public class ReminderScheduler {
                     sb.append("\n");
                 }
                 if (pendingTasks.size() > 5) {
-                    sb.append("... and ").append(pendingTasks.size() - 5).append(" more.\n");
+                    sb.append("… and ").append(pendingTasks.size() - 5).append(" more.\n");
                 }
                 sb.append("\n💪 Make today count! — SMART TODO");
 
-                notificationService.sendNotification(user, sb.toString(), "DAILY_SUMMARY");
+                // Use a friendly push title instead of the raw type string
+                String pushTitle = greetEmoji + " " + greeting + " — " + pendingTasks.size() + " task(s) pending";
+                notificationService.sendNotificationWithTitle(user, sb.toString(), pushTitle, "DAILY_SUMMARY");
                 log.info("Daily summary sent to user {} at {}", user.getEmail(), nowTime);
 
             } catch (Exception e) {

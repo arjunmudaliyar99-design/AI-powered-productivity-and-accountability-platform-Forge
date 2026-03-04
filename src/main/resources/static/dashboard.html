@@ -33,7 +33,7 @@
   <main class="main-content">
     <!-- TASKS TAB -->
     <section id="tab-tasks" class="tab-content active">
-      <!-- Streak widget -->
+    
       <div id="streakWidget" class="streak-widget" style="display:none">
         <span class="streak-item" id="streakTask" title="Task Streak">🔥 <strong id="streakTaskVal">0</strong></span>
         <span class="streak-item" id="streakWk" title="Workout Streak">💪 <strong id="streakWkVal">0</strong></span>
@@ -55,9 +55,10 @@
         </div>
         <div class="filter-bar">
           <div class="task-view-tabs" id="taskViewTabs">
-            <button class="task-view-tab active" data-view="today">📅 Today</button>
-            <button class="task-view-tab" data-view="daily">⏰ Daily</button>
-            <button class="task-view-tab" data-view="all">📋 All</button>
+            <button class="task-view-tab active" data-view="today">📅 Today<span class="tab-pending-badge hidden" id="badge-today"></span></button>
+            <button class="task-view-tab" data-view="daily">⏰ Daily<span class="tab-pending-badge hidden" id="badge-daily"></span></button>
+            <button class="task-view-tab" data-view="all">📋 All<span class="tab-pending-badge hidden" id="badge-all"></span></button>
+            <button class="task-view-tab" data-view="collab">👥 Collab<span class="tab-pending-badge hidden" id="badge-collab"></span></button>
           </div>
           <select id="taskStatusFilter">
             <option value="">All Status</option>
@@ -67,12 +68,12 @@
           </select>
         </div>
       </div>
-      <!-- Daily Routines moved to streak widget area above -->
+      
       <div id="taskList" class="task-sections-wrap">
         <div class="loading">Loading tasks&hellip;</div>
       </div>
 
-      <!-- Daily Routines collapsible bar removed (now in streak widget) -->
+     
     </section>
 
     <!-- GOALS TAB -->
@@ -142,6 +143,13 @@
               <option value="SNACK">&#x1F36A; Snack</option>
               <option value="WORKOUT">&#x1F4AA; Workout</option>
             </select>
+            <!-- Food search row -->
+            <div class="food-search-row" style="display:flex;gap:0.4rem;width:100%;margin-top:0.4rem">
+              <input type="text" id="fitFoodSearch" placeholder="&#x1F50D; Search food (e.g. rice 150g)…" autocomplete="off"
+                     oninput="foodSearchLive(this.value)" style="flex:1"/>
+              <button type="button" class="btn-secondary btn-sm" onclick="lookupFoodCalories()">Lookup</button>
+            </div>
+            <div id="foodSuggestions" class="food-suggestions" style="display:none"></div>
             <input type="number" id="fitQuickConsumed" placeholder="Consumed kcal" min="0"/>
             <input type="number" id="fitQuickBurned" placeholder="Burned kcal" min="0"/>
             <button class="btn-primary btn-sm" onclick="quickLogCalories()">Log</button>
@@ -754,6 +762,23 @@
     </div>
   </div>
 
+  <!-- ===== FULL-PAGE NOTE VIEWER ===== -->
+  <div id="noteViewerOverlay" class="note-viewer-overlay hidden" onclick="handleNoteViewerOverlayClick(event)">
+    <div class="note-viewer-card" id="noteViewerCard">
+      <div class="note-viewer-header">
+        <div class="note-viewer-title" id="noteViewerTitle"></div>
+        <button class="btn-icon" onclick="closeNoteViewer()" title="Close">&#x2715;</button>
+      </div>
+      <div class="note-viewer-body" id="noteViewerBody"></div>
+      <div class="note-viewer-footer">
+        <span class="note-viewer-ts" id="noteViewerTs"></span>
+        <button class="btn-primary btn-sm" onclick="noteViewerEdit()">&#x270F; Edit</button>
+        <button class="btn-ghost btn-sm" onclick="noteViewerPin()">&#x1F4CD; Pin / Unpin</button>
+        <button class="btn-ghost btn-sm" style="color:#ef4444" onclick="noteViewerDelete()">&#x1F5D1; Delete</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ===== WEEKLY / MONTHLY REPORT MODAL ===== -->
   <div id="weeklyReportModal" class="modal hidden">
     <div class="modal-content" style="max-width:580px">
@@ -809,6 +834,12 @@
           <small class="form-hint">Receive your daily task summary at this time every day.</small>
         </div>
         <div class="form-group">
+          <label>🔔 Notification Times <small style="font-weight:400;color:var(--text-muted)">(multiple allowed)</small></label>
+          <div class="notif-times-list" id="settingsNotifTimesList"></div>
+          <button class="btn-secondary btn-sm" onclick="addSettingsNotifTime()" style="margin-top:0.35rem">+ Add Time</button>
+          <small class="form-hint">Set one or more times to receive daily reminders each day.</small>
+        </div>
+        <div class="form-group">
           <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer">
             <input type="checkbox" id="settingsEnablePush" style="width:auto;margin:0"/>
             Enable Push Notifications
@@ -821,11 +852,19 @@
           </label>
         </div>
         <div class="form-group">
-          <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer">
-            <input type="checkbox" id="settingsEnableWhatsApp" style="width:auto;margin:0"/>
-            Enable WhatsApp Reminders
-          </label>
-          <small class="form-hint">Requires a WhatsApp-linked phone number in your profile.</small>
+          <label>🎵 Notification Tone</label>
+          <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
+            <select id="settingsNotifTone" style="flex:1;min-width:160px">
+              <option value="chime">🔔 Gentle Chime</option>
+              <option value="bell">🎐 Temple Bell</option>
+              <option value="pop">💬 Soft Pop</option>
+              <option value="alert">⚠️ Alert Pulse</option>
+              <option value="fanfare">🎉 Success Fanfare</option>
+              <option value="none">🔇 Silent</option>
+            </select>
+            <button type="button" class="btn-secondary btn-sm" onclick="previewNotifTone()">▶ Preview</button>
+          </div>
+          <small class="form-hint">Plays when a frequent-notify or browser reminder fires.</small>
         </div>
         <button class="btn-primary btn-sm" onclick="saveNotificationSettings()">Save Preferences</button>
       </div>

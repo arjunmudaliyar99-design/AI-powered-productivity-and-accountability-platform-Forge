@@ -374,6 +374,20 @@ public class TaskService {
         return saved;
     }
 
+    /**
+     * Removes a collaborator from a task.
+     * Allowed by task owner (remove anyone) or a collaborator removing themselves.
+     */
+    public Task removeCollaborator(String actorId, String taskId, String collabId) {
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
+        if (!task.getUserId().equals(actorId) && !actorId.equals(collabId))
+            throw new IllegalArgumentException("Not authorised to remove collaborator");
+        if (task.getCollaboratorIds() != null)
+            task.getCollaboratorIds().remove(collabId);
+        return taskRepository.save(task);
+    }
+
     /** Sends a notification to every collaborator of a task (best-effort, never throws). */
     private void notifyCollaborators(Task task, String message, String type) {
         if (task.getCollaboratorIds() == null || task.getCollaboratorIds().isEmpty()) return;

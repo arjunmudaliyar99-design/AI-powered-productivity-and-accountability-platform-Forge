@@ -1,4 +1,4 @@
-// @ts-nocheck
+﻿// @ts-nocheck
 /* ============================================================
    dashboard.js — Mobile-first dashboard controller
    ============================================================ */
@@ -537,19 +537,32 @@ function getFilteredTasks() {
   const status = document.getElementById('taskStatusFilter')?.value || '';
   const query  = (document.getElementById('taskSearchInput')?.value || '').trim().toLowerCase();
   const todayStr = new Date().toISOString().slice(0, 10);
+  const myId = localStorage.getItem('userId') || '';
+  const isPureCollab = t => !!(t.collaboratorIds && t.collaboratorIds.includes(myId) && t.userId !== myId);
   let tasks = allTasks;
 
   // --- View mode filter ---
   if (_taskViewMode === 'today') {
-    tasks = tasks.filter(t =>
-      (t.dueDate        || '').slice(0, 10) === todayStr ||
-      (t.scheduledDate  || '').slice(0, 10) === todayStr ||
-      (t.createdAt      || '').slice(0, 10) === todayStr
-    );
+    tasks = tasks.filter(t => {
+      if (isPureCollab(t)) return false;
+      const due  = (t.dueDate       || '').slice(0, 10);
+      const sched= (t.scheduledDate || '').slice(0, 10);
+      const created = (t.createdAt  || '').slice(0, 10);
+      const updated = (t.updatedAt  || '').slice(0, 10);
+      const isDone = t.status === 'DONE' || t.status === 'COMPLETED';
+      // Show: scheduled/due today, OR created today, OR completed today
+      return due === todayStr || sched === todayStr
+          || created === todayStr
+          || (isDone && updated === todayStr);
+    });
   } else if (_taskViewMode === 'daily') {
-    tasks = tasks.filter(t => t.recurring === true);
+    tasks = tasks.filter(t => t.recurring === true && !isPureCollab(t));
+  } else if (_taskViewMode === 'collab') {
+    tasks = tasks.filter(t => isPureCollab(t));
+  } else {
+    // 'all' — exclude pure-collab tasks (they live in the Collab tab)
+    tasks = tasks.filter(t => !isPureCollab(t));
   }
-  // 'all' — no extra filter
 
   // --- Status filter (secondary) ---
   if (status) {
@@ -670,7 +683,40 @@ async function loadTasks() {
     allTasks = res.data || [];
     populateSectionFilter();
     renderTasks(getFilteredTasks());
+    updatePendingBadges();
+    _startFrequentNotifyInterval();
   } catch (err) { toast(err.message, 'error'); }
+}
+
+function updatePendingBadges() {
+  const today    = new Date().toISOString().slice(0, 10);
+  const myId2 = localStorage.getItem('userId') || '';
+  const isPending = t => t.status !== 'DONE' && t.status !== 'COMPLETED' && t.status !== 'CANCELLED';
+  const isPureCollab2 = t => !!(t.collaboratorIds && t.collaboratorIds.includes(myId2) && t.userId !== myId2);
+  const todayCount = allTasks.filter(t => {
+    if (isPureCollab2(t)) return false;
+    const d  = (t.dueDate       || '').slice(0, 10);
+    const s  = (t.scheduledDate || '').slice(0, 10);
+    const cr = (t.createdAt     || '').slice(0, 10);
+    const matchToday = d === today || s === today || cr === today;
+    // badge counts only pending tasks for today
+    return matchToday && isPending(t);
+  }).length;
+  const dailyCount = allTasks.filter(t => t.recurring && isPending(t) && !isPureCollab2(t)).length;
+  const allCount   = allTasks.filter(t => isPending(t) && !isPureCollab2(t)).length;
+  const setBadge = (id, n) => {
+    const badge = document.getElementById(id);
+    if (!badge) return;
+    if (n <= 0) { badge.classList.add('hidden'); return; }
+    badge.textContent = n > 99 ? '99+' : n;
+    badge.classList.remove('hidden');
+  };
+  setBadge('badge-today', todayCount);
+  setBadge('badge-daily', dailyCount);
+  setBadge('badge-all',   allCount);
+  // Collab badge – only tasks owned by others
+  const collabCount = allTasks.filter(t => isPending(t) && isPureCollab2(t)).length;
+  setBadge('badge-collab', collabCount);
 }
 
 const PRIORITY_ORDER = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
@@ -728,14 +774,20 @@ function renderTaskCard(t) {
   const statusClass = { PENDING: 'pending', IN_PROGRESS: 'progress', DONE: 'done', COMPLETED: 'done' }[t.status] || 'pending';
   const statusLabel = { PENDING: '⭕ Pending', IN_PROGRESS: '🔄 In Progress', DONE: '✅ Done', COMPLETED: '✅ Done', CANCELLED: '🚫 Cancelled' }[t.status] || t.status;
   const isDone = t.status === 'DONE' || t.status === 'COMPLETED';
+  const freqIds = _getFrequentIds();
+  const isFrequent = freqIds.includes(t.id);
+  const isLongDesc = (t.description || '').length > 100;
 
   return `
     <div class="card" data-id="${t.id}">
       <div class="card-title">
         <span style="${isDone ? 'text-decoration:line-through;opacity:0.6' : ''}">${esc(t.title)}</span>
         ${badgePriority(t.priority)}
+        ${t.section && t.section.trim() && t.section.trim() !== 'General' ? `<span class="card-section-chip">${esc(t.section.trim())}</span>` : ''}
       </div>
-      ${t.description ? `<p class="card-desc">${esc(t.description)}</p>` : ''}
+      ${t.description ? `
+        <p class="card-desc" id="card-desc-${t.id}">${esc(t.description)}</p>
+        ${isLongDesc ? `<button class="btn-desc-toggle" id="desc-btn-${t.id}" onclick="toggleDescExpand('${t.id}')">▾ Show more</button>` : ''}` : ''}
       <div class="card-meta">
         ${t.dueDate ? `<span>📅 ${formatDate(t.dueDate)}</span>` : ''}
         ${t.reminderTimes && t.reminderTimes.length ? `<span title="Reminders set">⏰ ${t.reminderTimes.length} reminder${t.reminderTimes.length > 1 ? 's' : ''}</span>` : ''}
@@ -743,6 +795,7 @@ function renderTaskCard(t) {
         ${t.category ? `<span>🏷 ${esc(t.category)}</span>` : ''}
         ${t.goalId ? `<span>🎯 Goal linked</span>` : ''}
         ${t.collaboratorIds && t.collaboratorIds.length ? `<span>👥 ${t.collaboratorIds.length} collab(s)</span>` : ''}
+        ${isFrequent ? `<span style="color:#f59e0b">🔔 Frequent</span>` : ''}
       </div>
       ${t.subTasks && t.subTasks.length ? `
         <div class="subtask-collapse">
@@ -759,10 +812,61 @@ function renderTaskCard(t) {
         <button class="btn-icon" onclick="openEditTask('${t.id}')" title="Edit task">✏️</button>
         <button class="btn-icon" onclick="openTaskCollab('${t.id}')" title="Collaborators">👥</button>
         ${!isDone ? `<button class="btn-icon" onclick="generateBreakdown('${t.id}')">🤖 AI</button>` : ''}
+        <button class="btn-icon${isFrequent ? ' bell-active' : ''}" onclick="toggleFrequentNotify('${t.id}')" title="${isFrequent ? 'Disable frequent reminders' : 'Notify me frequently'}">🔔</button>
         <button class="btn-icon" onclick="deleteTask('${t.id}')">🗑</button>
       </div>
     </div>
   `;
+}
+
+function toggleDescExpand(id) {
+  const descEl = document.getElementById('card-desc-' + id);
+  const btnEl  = document.getElementById('desc-btn-' + id);
+  if (!descEl) return;
+  const expanded = descEl.classList.toggle('expanded');
+  if (btnEl) btnEl.textContent = expanded ? '▴ Show less' : '▾ Show more';
+}
+
+function _getFrequentIds() {
+  try { return JSON.parse(localStorage.getItem('freqNotifyIds') || '[]'); } catch { return []; }
+}
+function _saveFrequentIds(ids) {
+  localStorage.setItem('freqNotifyIds', JSON.stringify(ids));
+}
+function toggleFrequentNotify(taskId) {
+  const ids = _getFrequentIds();
+  const idx = ids.indexOf(taskId);
+  if (idx === -1) { ids.push(taskId); toast('🔔 Frequent reminders ON', 'success'); }
+  else            { ids.splice(idx, 1); toast('🔔 Frequent reminders OFF'); }
+  _saveFrequentIds(ids);
+  const task = allTasks.find(t => t.id === taskId);
+  if (task) {
+    const cardEl = document.querySelector(`.card[data-id="${taskId}"]`);
+    if (cardEl) cardEl.outerHTML = renderTaskCard(task);
+  }
+}
+
+let _freqNotifyTimer = null;
+function _startFrequentNotifyInterval() {
+  if (_freqNotifyTimer) clearInterval(_freqNotifyTimer);
+  const INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+  _freqNotifyTimer = setInterval(() => {
+    const ids = _getFrequentIds();
+    if (!ids.length) return;
+    const prefs = _loadNotifPrefs();
+    if (!prefs.enablePush) return;
+    ids.forEach(id => {
+      const task = allTasks.find(t => t.id === id);
+      if (!task || task.status === 'DONE' || task.status === 'COMPLETED') return;
+      if (Notification.permission === 'granted') {
+        new Notification('🔔 Reminder: ' + task.title, {
+          body: task.description ? task.description.slice(0, 80) : 'Pending task reminder',
+          icon: '/assets/todo.icon'
+        });
+        playNotificationTone(prefs.notifTone || 'chime');
+      }
+    });
+  }, INTERVAL_MS);
 }
 
 async function cycleStatus(id, current) {
@@ -1208,6 +1312,94 @@ async function quickLogCalories() {
     toggleQuickLog();
     loadFitnessSummary(_fitSelectedDate);
   } catch (err) { toast(err.message, 'error'); }
+}
+
+// ==========================================================================
+// FOOD CALORIE LOOKUP
+// ==========================================================================
+// kcal per 100 g (approximate)
+const FOOD_DB = {
+  // Grains & breads
+  'rice':130,'white rice':130,'brown rice':112,'basmati rice':130,
+  'bread':265,'white bread':265,'whole wheat bread':247,'chapati':297,'roti':297,
+  'naan':310,'paratha':326,'dosa':168,'idli':58,'upma':145,
+  'pasta':371,'noodles':138,'oats':389,'poha':110,'quinoa':120,
+  // Pulses & legumes
+  'dal':116,'lentils':116,'chickpeas':164,'rajma':127,'kidney beans':127,
+  'black beans':132,'peas':81,'tofu':76,'paneer':265,'soya':173,
+  // Vegetables
+  'potato':77,'sweet potato':86,'carrot':41,'spinach':23,'tomato':18,
+  'onion':40,'broccoli':34,'cauliflower':25,'cabbage':25,'cucumber':15,
+  'beetroot':43,'corn':96,'mushroom':22,'pumpkin':26,'zucchini':17,
+  // Fruits
+  'apple':52,'banana':89,'mango':60,'orange':47,'grapes':67,
+  'watermelon':30,'papaya':43,'pineapple':50,'strawberry':33,'kiwi':61,
+  'guava':68,'pomegranate':83,'blueberry':57,'avocado':160,'coconut':354,
+  // Proteins
+  'chicken':165,'chicken breast':165,'chicken leg':200,'egg':155,
+  'boiled egg':155,'omelette':154,'fish':100,'salmon':208,'tuna':130,
+  'prawn':99,'shrimp':99,'mutton':250,'beef':250,'pork':242,
+  // Dairy
+  'milk':61,'whole milk':61,'skim milk':34,'curd':98,'yogurt':59,
+  'greek yogurt':97,'cheese':402,'butter':717,'ghee':900,'cream':340,
+  'ice cream':207,'whey protein':370,
+  // Snacks & fast food
+  'pizza':266,'burger':295,'fries':312,'chips':547,'biscuit':502,
+  'chocolate':546,'cake':350,'cookie':480,'samosa':252,'vada':290,
+  'pakora':260,'bhel puri':175,'pani puri':120,
+  // Nuts & seeds
+  'almonds':579,'cashews':553,'peanuts':567,'walnuts':654,'pistachios':562,
+  'sunflower seeds':584,'chia seeds':486,
+  // Beverages (per 100 ml)
+  'orange juice':45,'apple juice':46,'coconut water':19,'lassi':75,
+  'tea':2,'coffee':5,'green tea':1,
+  // Common meals (average)
+  'biryani':180,'fried rice':185,'khichdi':130,'sambhar':35,
+  'rasam':30,'chole':164,'palak paneer':120,'butter chicken':165,
+  'dal makhani':145,'aloo gobi':95
+};
+
+function foodSearchLive(query) {
+  const box = document.getElementById('foodSuggestions');
+  if (!box) return;
+  const q = query.toLowerCase().trim();
+  if (!q) { box.style.display = 'none'; return; }
+  // parse "rice 150g" style
+  const parsed = q.match(/^([a-z ]+?)\s*(\d+)?\s*g?$/);
+  const foodPart = parsed ? parsed[1].trim() : q;
+  const matches = Object.keys(FOOD_DB).filter(k => k.includes(foodPart)).slice(0, 6);
+  if (!matches.length) { box.style.display = 'none'; return; }
+  box.innerHTML = matches.map(f =>
+    `<div class="food-sug-item" onclick="selectFood('${f}')">${f} <span>${FOOD_DB[f]} kcal/100g</span></div>`
+  ).join('');
+  box.style.display = 'block';
+}
+
+function selectFood(name) {
+  const inp = document.getElementById('fitFoodSearch');
+  if (inp) { const qty = inp.value.match(/(\d+)\s*g?$/); inp.value = qty ? `${name} ${qty[1]}g` : `${name} 100g`; }
+  const box = document.getElementById('foodSuggestions');
+  if (box) box.style.display = 'none';
+  lookupFoodCalories();
+}
+
+function lookupFoodCalories() {
+  const raw   = (document.getElementById('fitFoodSearch')?.value || '').toLowerCase().trim();
+  if (!raw) { toast('Enter a food name', 'error'); return; }
+  // Parse "rice 150g" or "banana 2" (treat plain number as grams)
+  const m = raw.match(/^([a-z ]+?)\s*(\d+(?:\.\d+)?)\s*g?$/);
+  const foodName = m ? m[1].trim() : raw;
+  const qty      = m ? parseFloat(m[2]) : 100;
+  const per100g  = FOOD_DB[foodName];
+  if (per100g === undefined) {
+    toast(`\u201C${foodName}\u201D not in database \u2014 enter calories manually`, 'error');
+    return;
+  }
+  const kcal = Math.round(per100g * qty / 100);
+  const inp  = document.getElementById('fitQuickConsumed');
+  if (inp) inp.value = kcal;
+  document.getElementById('foodSuggestions').style.display = 'none';
+  toast(`${foodName} ${qty}g \u2248 ${kcal} kcal \u2705`, 'success');
 }
 
 // ==========================================================================
@@ -2456,6 +2648,7 @@ async function loadCollabTasks() {
           <div style="padding:0.25rem 0.5rem 0.35rem;display:flex;gap:0.4rem;flex-wrap:wrap">
             <button class="btn-primary btn-xs" onclick="openProgressModal('${t.id}',${pct != null ? pct : 0},'${safeNote}')">📊 My Progress</button>
             <button class="btn-ghost btn-xs" onclick="openTaskDiscussion('${t.userId}','${esc(t.title)}','${t.id}')">💬 Discuss</button>
+            <button class="btn-ghost btn-xs" style="color:#ef4444" onclick="removeTaskCollab('${t.id}','${myId}')">🚪 Leave</button>
           </div>
         </div>`;
       }).join('');
@@ -2491,7 +2684,8 @@ async function loadCollabTasks() {
           </div>
           <div style="padding:0.25rem 0.5rem 0.35rem;display:flex;gap:0.4rem;flex-wrap:wrap">
             ${t.collaboratorIds.map(cid => cid !== myId
-              ? `<button class="btn-ghost btn-xs" onclick="openTaskDiscussion('${cid}','${esc(t.title)}','${t.id}')">💬 Discuss with ${esc(name(cid))}</button>`
+              ? `<button class="btn-ghost btn-xs" onclick="openTaskDiscussion('${cid}','${esc(t.title)}','${t.id}')">💬 Discuss with ${esc(name(cid))}</button>
+                 <button class="btn-ghost btn-xs" style="color:#ef4444" onclick="removeTaskCollab('${t.id}','${cid}')">❌ Remove ${esc(name(cid))}</button>`
               : '').join('')}
           </div>
         </div>`;
@@ -2534,6 +2728,10 @@ async function loadCollabGoals() {
           <span>Progress: ${g.progressPercent||0}%</span>
           ${g.targetDate ? `<span>Target: ${g.targetDate.slice(0,10)}</span>` : ''}
         </div>
+        <div style="padding:0.25rem 0.5rem 0.35rem;display:flex;gap:0.4rem;flex-wrap:wrap">
+          <button class="btn-ghost btn-xs" onclick="openTaskDiscussion('${g.userId}','${esc(g.title)}','goal:${g.id}')">💬 Discuss</button>
+          <button class="btn-ghost btn-xs" style="color:#ef4444" onclick="removeGoalCollab('${g.id}','${myId}')">🚪 Leave</button>
+        </div>
       </div>`).join('');
   } catch (err) { el.innerHTML = `<p class="loading">${esc(err.message)}</p>`; }
 }
@@ -2569,6 +2767,9 @@ async function loadCollabWorkouts() {
                 ${exercises.length ? `<span style="font-size:0.7rem;color:var(--text-muted)">${done}/${exercises.length} done</span>` : ''}
               </div>
             </div>
+            <div style="padding:0.25rem 0.5rem 0.35rem;display:flex;gap:0.4rem">
+              <button class="btn-ghost btn-xs" style="color:#ef4444" onclick="removeWorkoutCollab('${w.id}','${userId}')">🚪 Leave</button>
+            </div>
           </div>
           ${exercises.length ? `
             <div class="ex-list" style="padding:0.5rem 0.75rem">
@@ -2587,6 +2788,33 @@ async function loadCollabWorkouts() {
   } catch (err) {
     if (listEl) listEl.innerHTML = `<p class="loading">${esc(err.message)}</p>`;
   }
+}
+
+async function removeTaskCollab(taskId, collabId) {
+  if (!confirm('Remove yourself / this collaborator from the task?')) return;
+  try {
+    await apiDelete(`/api/tasks/${taskId}/collaborators/${collabId}`);
+    toast('Removed from task', 'success');
+    loadCollabTasks();
+  } catch (err) { toast(err.message || 'Failed to remove collaborator', 'error'); }
+}
+
+async function removeGoalCollab(goalId, collabId) {
+  if (!confirm('Leave / remove collaborator from this goal?')) return;
+  try {
+    await apiDelete(`/api/goals/${goalId}/collaborators/${collabId}`);
+    toast('Removed from goal', 'success');
+    loadCollabGoals();
+  } catch (err) { toast(err.message || 'Failed to remove collaborator', 'error'); }
+}
+
+async function removeWorkoutCollab(workoutId, collabId) {
+  if (!confirm('Leave this shared workout?')) return;
+  try {
+    await apiDelete(`/api/workouts/${workoutId}/collaborators/${collabId}`);
+    toast('Left workout', 'success');
+    loadCollabWorkouts();
+  } catch (err) { toast(err.message || 'Failed to leave workout', 'error'); }
 }
 
 async function loadCollabFiles() {
@@ -3129,9 +3357,11 @@ function keepNoteCardHTML(n) {
     : n.createdAt
       ? new Date(n.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
       : '';
-  const style   = n.color ? `style="background:${n.color}"` : '';
+  const style   = n.color
+    ? `style="background:${n.color};${_isLightColor(n.color) ? 'color:#1a1a2e' : ''}"`
+    : '';
   return `
-    <div class="note-card keep-note-card" ${style} onclick="openNoteEditor('${n.id}')">
+    <div class="note-card keep-note-card" ${style} onclick="viewNote('${n.id}')">
       ${title}
       <div class="note-card-preview">${esc(preview)}${preview.length >= 200 ? '…' : ''}</div>
       <div class="keep-card-footer">
@@ -3144,6 +3374,93 @@ function keepNoteCardHTML(n) {
         </div>
       </div>
     </div>`;
+}
+
+/* ======================================================
+   FULL-PAGE NOTE VIEWER
+   ====================================================== */
+let _viewingNoteId = null;
+
+/** Returns true if a CSS color string is perceptually light (needs dark text) */
+function _isLightColor(color) {
+  try {
+    // Handle named colors & hex via a temporary canvas
+    const cvs = document.createElement('canvas');
+    cvs.width = cvs.height = 1;
+    const ctx = cvs.getContext('2d');
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+    // Perceived luminance (ITU-R BT.709)
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 150;
+  } catch { return false; }
+}
+
+function viewNote(noteId) {
+  const note = _keepNotes.find(n => n.id === noteId);
+  if (!note) { openNoteEditor(noteId); return; }
+  _viewingNoteId = noteId;
+  document.getElementById('noteViewerTitle').textContent = note.title || '(Untitled)';
+  document.getElementById('noteViewerBody').textContent  = note.content || '';
+  const ts = (note.updatedAt || note.createdAt)
+    ? new Date(note.updatedAt || note.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+    : '';
+  document.getElementById('noteViewerTs').textContent = ts ? 'Last updated ' + ts : '';
+  const card = document.getElementById('noteViewerCard');
+  if (card) {
+    const bg = note.color || '';
+    card.style.background = bg;
+    // Determine if background is light → use dark text, else keep light text
+    const isLight = bg ? _isLightColor(bg) : false;
+    card.style.color              = isLight ? '#1a1a2e' : '';
+    card.style.setProperty('--note-text', isLight ? '#1a1a2e' : '');
+    // Apply to title, body, timestamp
+    ['noteViewerTitle','noteViewerBody','noteViewerTs'].forEach(id => {
+      const el2 = document.getElementById(id);
+      if (el2) el2.style.color = isLight ? '#1a1a2e' : '';
+    });
+  }
+  document.getElementById('noteViewerOverlay').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeNoteViewer() {
+  document.getElementById('noteViewerOverlay')?.classList.add('hidden');
+  document.body.style.overflow = '';
+  _viewingNoteId = null;
+}
+
+function handleNoteViewerOverlayClick(e) {
+  if (e.target === document.getElementById('noteViewerOverlay')) closeNoteViewer();
+}
+
+function noteViewerEdit() {
+  if (!_viewingNoteId) return;
+  const id = _viewingNoteId;
+  closeNoteViewer();
+  // Switch to notes tab first
+  document.querySelectorAll('.nav-item').forEach(l => l.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(s => s.classList.remove('active'));
+  const notesTab = document.getElementById('tab-notes');
+  if (notesTab) notesTab.classList.add('active');
+  const navLink = document.querySelector('.nav-item[data-tab="notes"]');
+  if (navLink) navLink.classList.add('active');
+  setTimeout(() => openNoteEditor(id), 100);
+}
+
+async function noteViewerPin() {
+  if (!_viewingNoteId) return;
+  await keepTogglePin(_viewingNoteId);
+  const note = _keepNotes.find(n => n.id === _viewingNoteId);
+  closeNoteViewer();
+}
+
+async function noteViewerDelete() {
+  if (!_viewingNoteId) return;
+  if (!confirm('Delete this note? This cannot be undone.')) return;
+  const id = _viewingNoteId;
+  closeNoteViewer();
+  await keepDeleteNote(id);
 }
 
 /** Filter notes by search keyword (client-side) */
@@ -3301,8 +3618,15 @@ async function keepDeleteNote(noteId) {
 /** Kept for backward compat */
 async function loadNotesListing() { /* no-op — replaced by loadKeepNotes */ }
 function showNoteSavedBadge() { /* no-op */ }
-/** Helper for _localDateStr used elsewhere */
+/** Helper for _localDateStr used elsewhere — accepts Date object, ISO string, or array */
 function _localDateStr(d) {
+  if (!d) return '';
+  if (typeof d === 'string') return d.slice(0, 10);
+  if (Array.isArray(d)) {
+    // Spring LocalDate as [year, month, day]
+    const [y, m, day] = d;
+    return `${y}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+  }
   return d.getFullYear() + '-'
     + String(d.getMonth() + 1).padStart(2, '0') + '-'
     + String(d.getDate()).padStart(2, '0');
@@ -3514,22 +3838,52 @@ async function _loadReport() {
 }
 
 function _renderWeekBlock(r, compact) {
-  const bars = (r.dailyScores || []).map(d => `
-    <div class="wr-bar-wrap" title="${d.date}: ${d.score}pts">
-      <div class="wr-bar" style="height:${Math.max(4,d.score)}%;background:${_scoreColor(d.score)}"></div>
-      <div class="wr-bar-lbl">${d.date ? new Date(d.date+'T00:00:00').toLocaleDateString('en',{weekday:'short'}) : ''}</div>
-    </div>`).join('');
-  if (compact) return `<div class="wr-chart" style="height:80px">${bars}</div>`;
+  const days    = r.dailyScores || [];
+  const dayLbls = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const heatCells = (days.length === 7 ? days : Array.from({length:7}, (_,i) => days[i] || {date:'',score:0}))
+    .map((d, i) => {
+      const cls = !d.score ? 'no-data' : d.score >= 75 ? 'score-high' : d.score >= 40 ? 'score-mid' : 'score-low';
+      const emoji = !d.score ? '😴' : d.score >= 75 ? '🔥' : d.score >= 40 ? '👍' : '💤';
+      return `<div class="wr-heat-cell ${cls}" title="${d.date||dayLbls[i]}: ${d.score||0} pts">${emoji}</div>`;
+    }).join('');
+  const heatLabels = dayLbls.map(l => `<span>${l}</span>`).join('');
+  if (compact) return `
+    <div class="wr-day-labels">${heatLabels}</div>
+    <div class="wr-heatmap">${heatCells}</div>`;
+  const pct      = Math.round(r.consistencyPercent || 0);
+  const tasksD   = r.totalTasksCompleted || 0;
+  const workoutsD= r.totalWorkoutsCompleted || 0;
+  const streak   = r.currentStreak || 0;
+  const tasksTotal = r.totalTasksCreated || r.totalTasks || 0;
+  const bar = n => '█'.repeat(Math.min(n,10)) + '░'.repeat(Math.max(0,10-Math.min(n,10)));
+  const pctCol = pct >= 75 ? '#22c55e' : pct >= 40 ? '#f59e0b' : '#ef4444';
   return `
-    <div class="wr-grid">
-      <div class="wr-stat"><div class="wr-num">${r.totalTasksCompleted}</div><div class="wr-lbl">Tasks Done</div></div>
-      <div class="wr-stat"><div class="wr-num">${r.totalWorkoutsCompleted}</div><div class="wr-lbl">Workouts</div></div>
-      <div class="wr-stat"><div class="wr-num">${Math.round(r.consistencyPercent)}%</div><div class="wr-lbl">Consistency</div></div>
-      <div class="wr-stat"><div class="wr-num">${r.currentStreak}</div><div class="wr-lbl">Best Streak</div></div>
+    <div class="wr-summary-banner" style="background:linear-gradient(135deg,rgba(108,99,255,0.18),rgba(108,99,255,0.05));border:1px solid rgba(108,99,255,0.25);border-radius:12px;padding:0.85rem 1rem;margin-bottom:0.75rem">
+      <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:0.4rem">📊 Weekly Summary</div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:0.5rem;text-align:center">
+        <div><div style="font-size:1.4rem;font-weight:800;color:var(--accent)">${tasksD}</div><div style="font-size:0.65rem;color:var(--text-muted)">✅ Tasks<br/>Done</div></div>
+        <div><div style="font-size:1.4rem;font-weight:800;color:#22c55e">${workoutsD}</div><div style="font-size:0.65rem;color:var(--text-muted)">💪 Workouts<br/>Done</div></div>
+        <div><div style="font-size:1.4rem;font-weight:800;color:${pctCol}">${pct}%</div><div style="font-size:0.65rem;color:var(--text-muted)">🎯 Consis-<br/>tency</div></div>
+        <div><div style="font-size:1.4rem;font-weight:800;color:#f59e0b">${streak}</div><div style="font-size:0.65rem;color:var(--text-muted)">🔥 Day<br/>Streak</div></div>
+      </div>
     </div>
-    <div class="wr-chart">${bars}</div>
-    ${r.highestProductivityDay ? `<p class="wr-note">🏆 Best day: ${r.highestProductivityDay} (${r.highestDayScore}pts)</p>` : ''}
-    ${r.lowestProductivityDay  ? `<p class="wr-note">📉 Lowest: ${r.lowestProductivityDay}</p>` : ''}`;
+    <div style="margin-bottom:0.5rem">
+      <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:3px">Tasks <span style="color:var(--text);font-weight:600">${tasksD}${tasksTotal ? ' / ' + tasksTotal : ''}</span></div>
+      <div style="font-family:monospace;font-size:0.8rem;color:#6c63ff;letter-spacing:1px">${bar(tasksD)}</div>
+    </div>
+    <div style="margin-bottom:0.75rem">
+      <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:3px">Workouts <span style="color:var(--text);font-weight:600">${workoutsD}</span></div>
+      <div style="font-family:monospace;font-size:0.8rem;color:#22c55e;letter-spacing:1px">${bar(workoutsD)}</div>
+    </div>
+    <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:4px">Daily Activity</div>
+    <div class="wr-day-labels">${heatLabels}</div>
+    <div class="wr-heatmap" style="font-size:0.75rem">${heatCells}</div>
+    <div class="wr-completion-bar" style="margin-top:0.7rem" title="Weekly consistency ${pct}%">
+      <div class="wr-completion-fill" style="width:${pct}%;background:${pctCol}"></div>
+    </div>
+    <p style="font-size:0.72rem;color:${pctCol};text-align:right;margin:0.2rem 0 0;font-weight:600">${pct}% weekly consistency</p>
+    ${r.highestProductivityDay ? `<div class="wr-note" style="background:rgba(34,197,94,0.1);border-left:3px solid #22c55e">🏆 Best day: <strong>${r.highestProductivityDay}</strong> — ${r.highestDayScore||0} pts</div>` : ''}
+    ${r.lowestProductivityDay  ? `<div class="wr-note" style="background:rgba(239,68,68,0.08);border-left:3px solid #ef4444">📉 Lowest: <strong>${r.lowestProductivityDay}</strong></div>` : ''}`;
 }
 
 function closeWeeklyReport() {
@@ -3777,11 +4131,13 @@ function openSettingsModal() {
   const dailyEl = document.getElementById('settingsDailySummaryTime');
   const pushEl  = document.getElementById('settingsEnablePush');
   const emailEl = document.getElementById('settingsEnableEmail');
-  const waEl    = document.getElementById('settingsEnableWhatsApp');
+  const toneEl  = document.getElementById('settingsNotifTone');
   if (dailyEl) dailyEl.value   = prefs.dailySummaryTime || '08:00';
   if (pushEl)  pushEl.checked  = prefs.enablePush  !== false;
   if (emailEl) emailEl.checked = prefs.enableEmail !== false;
-  if (waEl)    waEl.checked    = prefs.enableWhatsApp === true;
+  if (toneEl)  toneEl.value    = prefs.notifTone   || 'chime';
+  _settingsNotifTimes = prefs.notifTimes && prefs.notifTimes.length ? [...prefs.notifTimes] : [prefs.dailySummaryTime || '08:00'];
+  _renderSettingsNotifTimes();
   openModal('settingsModal');
 }
 
@@ -3791,19 +4147,88 @@ function _loadNotifPrefs() {
 
 async function saveNotificationSettings() {
   const prefs = {
-    dailySummaryTime: document.getElementById('settingsDailySummaryTime')?.value || '08:00',
+    dailySummaryTime: (_settingsNotifTimes[0] || document.getElementById('settingsDailySummaryTime')?.value || '08:00'),
+    notifTimes:       [..._settingsNotifTimes],
     enablePush:       document.getElementById('settingsEnablePush')?.checked ?? true,
     enableEmail:      document.getElementById('settingsEnableEmail')?.checked ?? true,
-    enableWhatsApp:   document.getElementById('settingsEnableWhatsApp')?.checked ?? false,
   };
   localStorage.setItem('notifPrefs', JSON.stringify(prefs));
-
-  // Persist to backend (best-effort — extend User model later for full server-side prefs)
+  _startFrequentNotifyInterval();
   try {
     await apiPatch('/api/users/me/notification-prefs', prefs);
-  } catch (_) { /* endpoint may not exist yet; local-only save is still useful */ }
+  } catch (_) { /* best-effort */ }
+  toast('Notification preferences saved \u2705', 'success');
+}
 
-  toast('Notification preferences saved ✅', 'success');
+let _settingsNotifTimes = [];
+function _renderSettingsNotifTimes() {
+  const listEl = document.getElementById('settingsNotifTimesList');
+  if (!listEl) return;
+  if (!_settingsNotifTimes.length) {
+    listEl.innerHTML = '<span style="font-size:0.78rem;color:var(--text-muted)">No times set \u2014 click "+ Add Time"</span>';
+    return;
+  }
+  listEl.innerHTML = _settingsNotifTimes.map((t, i) => {
+    return '<div class="notif-time-row"><input type="time" value="' + t + '" oninput="_settingsNotifTimes[' + i + ']=this.value"/><button class="btn-ghost btn-sm" style="color:#ef4444" onclick="removeSettingsNotifTime(' + i + ')">\u2715</button></div>';
+  }).join('');
+}
+function addSettingsNotifTime() {
+  _settingsNotifTimes.push('09:00');
+  _renderSettingsNotifTimes();
+}
+function removeSettingsNotifTime(i) {
+  _settingsNotifTimes.splice(i, 1);
+  _renderSettingsNotifTimes();
+}
+
+// ==========================================================================
+// NOTIFICATION TONE PLAYER (Web Audio API)
+// ==========================================================================
+function playNotificationTone(tone) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const play = (freq, type, start, duration, gain) => {
+      const osc = ctx.createOscillator();
+      const gainNode = ctx.createGain();
+      osc.connect(gainNode); gainNode.connect(ctx.destination);
+      osc.type = type; osc.frequency.value = freq;
+      gainNode.gain.setValueAtTime(gain, ctx.currentTime + start);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + duration);
+      osc.start(ctx.currentTime + start); osc.stop(ctx.currentTime + start + duration);
+    };
+    switch (tone || 'chime') {
+      case 'chime':
+        play(523, 'sine', 0,    0.35, 0.4);
+        play(659, 'sine', 0.18, 0.35, 0.35);
+        play(784, 'sine', 0.36, 0.45, 0.3);
+        break;
+      case 'bell':
+        play(880, 'sine', 0, 1.0, 0.5);
+        play(440, 'sine', 0, 1.0, 0.2);
+        break;
+      case 'pop':
+        play(900, 'sine', 0, 0.08, 0.6);
+        play(600, 'sine', 0.06, 0.12, 0.3);
+        break;
+      case 'alert':
+        play(880, 'square', 0,    0.12, 0.3);
+        play(880, 'square', 0.16, 0.12, 0.3);
+        play(880, 'square', 0.32, 0.18, 0.3);
+        break;
+      case 'fanfare':
+        play(523, 'triangle', 0,    0.2, 0.4);
+        play(659, 'triangle', 0.15, 0.2, 0.4);
+        play(784, 'triangle', 0.3,  0.2, 0.4);
+        play(1047,'triangle', 0.45, 0.4, 0.5);
+        break;
+      case 'none': default: break;
+    }
+    setTimeout(() => { try { ctx.close(); } catch(_){} }, 2000);
+  } catch(e) { /* AudioContext not supported */ }
+}
+function previewNotifTone() {
+  const tone = document.getElementById('settingsNotifTone')?.value || 'chime';
+  playNotificationTone(tone);
 }
 
 // ==========================================================================
@@ -3921,13 +4346,11 @@ function renderTasks(tasks) {
     return a.localeCompare(b);
   });
 
+  // Flat grid – section shown as chip inside each card
+  const orderedActive = sectionKeys.flatMap(sec => groups[sec]);
   let html = activeTasks.length === 0
     ? '<p class="loading" style="color:var(--text-muted)">All tasks are completed! 🎉</p>'
-    : sectionKeys.map(sec => `
-        <div class="task-section-group">
-          ${sectionKeys.length > 1 || sec !== 'General' ? `<div class="task-section-label">${esc(sec)}</div>` : ''}
-          <div class="card-grid">${groups[sec].map(t => renderTaskCard(t)).join('')}</div>
-        </div>`).join('');
+    : '<div class="card-grid">' + orderedActive.map(t => renderTaskCard(t)).join('') + '</div>';
 
   // Completed section (collapsible)
   if (doneTasks.length) {

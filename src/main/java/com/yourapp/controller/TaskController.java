@@ -151,6 +151,16 @@ public class TaskController {
         return ResponseEntity.ok(ApiResponse.success("Collaborator added", updated));
     }
 
+    /** DELETE /api/tasks/{id}/collaborators/{collabId} — owner or self-removal */
+    @DeleteMapping("/{id}/collaborators/{collabId}")
+    public ResponseEntity<ApiResponse<Task>> removeCollaborator(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id,
+            @PathVariable String collabId) {
+        Task updated = taskService.removeCollaborator(user.getId(), id, collabId);
+        return ResponseEntity.ok(ApiResponse.success("Collaborator removed", updated));
+    }
+
     /** Step 2: PATCH /api/tasks/{id}/toggle-status -- no request body needed */
     @PatchMapping("/{id}/toggle-status")
     public ResponseEntity<ApiResponse<Task>> toggleStatus(

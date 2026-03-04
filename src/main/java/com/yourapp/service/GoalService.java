@@ -158,4 +158,19 @@ public class GoalService {
         goal.setUpdatedAt(LocalDateTime.now());
         return goalRepository.save(goal);
     }
+
+    /**
+     * Removes a collaborator from a goal.
+     * Allowed by goal owner (remove anyone) or a collaborator removing themselves.
+     */
+    public Goal removeCollaborator(String actorId, String goalId, String collabId) {
+        Goal goal = goalRepository.findById(goalId)
+                .orElseThrow(() -> new IllegalArgumentException("Goal not found: " + goalId));
+        if (!goal.getUserId().equals(actorId) && !actorId.equals(collabId))
+            throw new IllegalArgumentException("Not authorised to remove collaborator");
+        if (goal.getCollaboratorIds() != null)
+            goal.getCollaboratorIds().remove(collabId);
+        goal.setUpdatedAt(java.time.LocalDateTime.now());
+        return goalRepository.save(goal);
+    }
 }

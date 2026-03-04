@@ -97,6 +97,16 @@ public class GoalController {
         return ResponseEntity.ok(ApiResponse.success("Collaborator added", updated));
     }
 
+    /** DELETE /api/goals/{id}/collaborators/{collabId} — owner or self-removal */
+    @DeleteMapping("/{id}/collaborators/{collabId}")
+    public ResponseEntity<ApiResponse<com.yourapp.model.Goal>> removeCollaborator(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id,
+            @PathVariable String collabId) {
+        com.yourapp.model.Goal updated = goalService.removeCollaborator(user.getId(), id, collabId);
+        return ResponseEntity.ok(ApiResponse.success("Collaborator removed", updated));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<ApiResponse<Void>> deleteGoal(
             @AuthenticationPrincipal User user,
