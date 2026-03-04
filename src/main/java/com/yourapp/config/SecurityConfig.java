@@ -47,7 +47,7 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.disable())
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/auth/**", "/api/health", "/api/push/public-key").permitAll()
+                .requestMatchers("/api/auth/**", "/api/health","/health","/api/push/public-key").permitAll()
                 .requestMatchers("/", "/index.html", "/login.html", "/register.html",
                                  "/dashboard.html", "/manifest.json", "/sw.js",
                                  "/generate-icons.html", "/favicon.ico",

@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
    sw.js — Service Worker for AI Execution System PWA
    Provides offline shell caching so the app loads instantly
    from the mobile home screen even with no internet.
@@ -23,30 +23,44 @@ const PRECACHE_URLS = [
 
 // ---- Install: pre-cache app shell ----
 self.addEventListener('install', event => {
+  console.log('[SW] Installing version:', CACHE_NAME);
   event.waitUntil(
     caches.open(CACHE_NAME).then(cache => {
       return cache.addAll(PRECACHE_URLS);
     })
   );
+  // Force the waiting service worker to become the active service worker
   self.skipWaiting();
+});
+
+// ---- Message: handle skip waiting request from client ----
+self.addEventListener('message', event => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    console.log('[SW] Skip waiting requested');
+    self.skipWaiting();
+  }
 });
 
 // ---- Activate: clean up old caches and notify clients of update ----
 self.addEventListener('activate', event => {
+  console.log('[SW] Activating version:', CACHE_NAME);
   event.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(
-        keys
-          .filter(key => key !== CACHE_NAME)
-          .map(key => caches.delete(key))
-      )
-    ).then(() => {
+    caches.keys().then(keys => {
+      const deletePromises = keys
+        .filter(key => key !== CACHE_NAME)
+        .map(key => {
+          console.log('[SW] Deleting old cache:', key);
+          return caches.delete(key);
+        });
+      return Promise.all(deletePromises);
+    }).then(() => {
       // Notify all open tabs that a new version is live
       self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
         clients.forEach(client => client.postMessage({ type: 'APP_UPDATED', version: CACHE_NAME }));
       });
     })
   );
+  // Take control of all pages immediately (don't wait for refresh)
   self.clients.claim();
 });
 
