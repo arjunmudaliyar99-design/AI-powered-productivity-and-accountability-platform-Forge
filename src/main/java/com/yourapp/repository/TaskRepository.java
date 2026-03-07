@@ -78,4 +78,16 @@ public interface TaskRepository extends MongoRepository<Task, String> {
 
     /** Cascade-delete all tasks owned by a user (account deletion). */
     void deleteAllByUserId(String userId);
+
+    /** Performance report: tasks marked DONE/COMPLETED within a time window. */
+    List<Task> findByUserIdAndCompletedAtBetween(String userId, LocalDateTime from, LocalDateTime to);
+
+    /** Performance report: tasks with dueDate within a time window. */
+    List<Task> findByUserIdAndDueDateBetween(String userId, LocalDateTime from, LocalDateTime to);
+
+    /** Performance report: tasks created within a time window (for weekly totals context). */
+    List<Task> findByUserIdAndCreatedAtBetween(String userId, LocalDateTime from, LocalDateTime to);
+
+    /** Performance report: tasks updated (edited) within a time window. */
+    List<Task> findByUserIdAndUpdatedAtBetween(String userId, LocalDateTime from, LocalDateTime to);
 }

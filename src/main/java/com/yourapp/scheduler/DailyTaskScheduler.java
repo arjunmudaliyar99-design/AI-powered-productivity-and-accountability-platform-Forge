@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.List;
 
 /**
@@ -64,6 +65,11 @@ public class DailyTaskScheduler {
                 }
             }
 
+            // --- Save yesterday's final status before reset ---
+            String yesterday = today.minusDays(1).toString();
+            if (task.getDailyCompletions() == null) task.setDailyCompletions(new HashMap<>());
+            task.getDailyCompletions().putIfAbsent(yesterday, task.getStatus().name());
+
             // --- Reset for the new day ---
             task.setStatus(Task.TaskStatus.PENDING);
             task.setCompletedAt(null);
@@ -75,4 +81,33 @@ public class DailyTaskScheduler {
                     task.getId(), task.getTitle(), currentTime);
         }
     }
-}
+
+    /**
+     * Runs at 00:01 every day and resets ALL recurring tasks that do NOT have
+     * a recurringTime set (those are handled by fireRecurringTaskReminders) but
+     * still need to flip back to PENDING for the new day.
+     */
+    @Scheduled(cron = "0 1 0 * * *")   // 00:01 AM daily
+    public void resetRecurringTasksAtMidnight() {
+        LocalDate today = LocalDate.now();
+        List<Task> tasks = taskRepository.findByRecurringTrue();
+        for (Task task : tasks) {
+            // Skip tasks with a recurringTime — they are handled by fireRecurringTaskReminders
+            if (task.getRecurringTime() != null && !task.getRecurringTime().isBlank()) continue;
+            // Skip if already reset today
+            if (today.equals(task.getRecurringNotifiedDate())) continue;
+
+            // Save yesterday's final status before reset
+            String yesterday = today.minusDays(1).toString();
+            if (task.getDailyCompletions() == null) task.setDailyCompletions(new HashMap<>());
+            task.getDailyCompletions().putIfAbsent(yesterday, task.getStatus().name());
+
+            task.setStatus(Task.TaskStatus.PENDING);
+            task.setCompletedAt(null);
+            task.setStartTime(null);
+            task.setRecurringNotifiedDate(today);
+            taskRepository.save(task);
+
+            log.info("MIDNIGHT_RESET taskId={} title={}", task.getId(), task.getTitle());
+        }
+    }}

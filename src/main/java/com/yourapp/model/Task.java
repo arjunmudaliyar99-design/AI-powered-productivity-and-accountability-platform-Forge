@@ -146,6 +146,17 @@ public class Task {
     /** Tracks the last date a daily notification was fired (prevents duplicate alerts). */
     private LocalDate recurringNotifiedDate;
 
+    /**
+     * Per-day completion record for recurring tasks.
+     * Key   = "YYYY-MM-DD" (the date the user acted on the task).
+     * Value = TaskStatus name, e.g. "DONE", "IN_PROGRESS", "PENDING".
+     *
+     * The midnight scheduler resets {@code status} to PENDING for the next day but
+     * NEVER touches this map, so every day's result is preserved forever.
+     */
+    @Builder.Default
+    private Map<String, String> dailyCompletions = new HashMap<>();
+
     // -----------------------------------------------------------------------
     // Collaborator Progress Tracking
     // -----------------------------------------------------------------------

@@ -193,23 +193,49 @@ async function registerServiceWorker() {
   }
 }
 
-function showUpdateNotification(registration) {
-  // Auto-reload after 3 seconds to apply update
-  toast('New version available! Reloading in 3 seconds...', 'info');
-  setTimeout(() => {
-    registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
-    window.location.reload();
-  }, 3000);
+// Global reference so the banner button can reach the waiting SW
+let _pendingSWRegistration = null;
+
+function _applySwUpdate() {
+  if (_pendingSWRegistration && _pendingSWRegistration.waiting) {
+    _pendingSWRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+  }
+  // controllerchange will reload; fallback in case it doesn't fire
+  setTimeout(() => window.location.reload(), 1500);
 }
 
-// Reload when new service worker takes control
+function showUpdateNotification(registration) {
+  _pendingSWRegistration = registration;
+  const existing = document.getElementById('sw-update-banner');
+  if (existing) return; // already showing — no stacking
+  const banner = document.createElement('div');
+  banner.id = 'sw-update-banner';
+  banner.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:99999;' +
+    'background:linear-gradient(135deg,#6c63ff,#a855f7);color:#fff;padding:10px 18px;border-radius:14px;' +
+    'box-shadow:0 4px 20px rgba(108,99,255,0.5);display:flex;align-items:center;gap:12px;font-size:0.85rem;font-weight:600;';
+  banner.innerHTML =
+    '<span>🚀 App updated! Reload to apply.</span>' +
+    '<button onclick="_applySwUpdate()" style="background:#fff;color:#6c63ff;border:none;padding:5px 12px;border-radius:8px;cursor:pointer;font-weight:700;font-size:0.82rem;">Reload Now</button>' +
+    '<button onclick="document.getElementById(\'sw-update-banner\').remove()" style="background:rgba(255,255,255,0.2);border:none;color:#fff;width:24px;height:24px;border-radius:50%;cursor:pointer;font-size:1rem;line-height:1;">×</button>';
+  document.body.appendChild(banner);
+}
+
+// Reload when new service worker takes control — but only once, using a flag
+let _swReloading = false;
 navigator.serviceWorker?.addEventListener('controllerchange', () => {
+  if (_swReloading) return;
+  _swReloading = true;
   window.location.reload();
 });
 
 // Kick off push subscription once page is ready
-window.addEventListener('load', () => {
+window.addEventListener('load', async () => {
   registerServiceWorker();
+  // Request browser notification permission early — needed for in-app alarms,
+  // clock-based notifications and message alerts (independent of VAPID setup).
+  if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+    try { await Notification.requestPermission(); } catch (_) {}
+  }
   initPushNotifications();
 });
 
@@ -283,6 +309,8 @@ document.querySelectorAll('.nav-item').forEach(link => {
 
     // Hide fitness FAB when leaving fitness tab
     hideFitFab();
+    // Restore AI FAB whenever navigating away from People tab
+    document.getElementById('aiFab')?.classList.remove('hidden-fab');
     // Stop task discuss auto-refresh when switching tabs
     if (typeof closeTaskDiscussModal === 'function') closeTaskDiscussModal();
 
@@ -550,9 +578,10 @@ function getFilteredTasks() {
       const created = (t.createdAt  || '').slice(0, 10);
       const updated = (t.updatedAt  || '').slice(0, 10);
       const isDone = t.status === 'DONE' || t.status === 'COMPLETED';
-      // Show: scheduled/due today, OR created today, OR completed today
+      // Show: scheduled/due today, OR created today, OR recurring daily task, OR completed today
       return due === todayStr || sched === todayStr
           || created === todayStr
+          || t.recurring === true
           || (isDone && updated === todayStr);
     });
   } else if (_taskViewMode === 'daily') {
@@ -685,6 +714,7 @@ async function loadTasks() {
     renderTasks(getFilteredTasks());
     updatePendingBadges();
     _startFrequentNotifyInterval();
+    _startClockNotifier();
   } catch (err) { toast(err.message, 'error'); }
 }
 
@@ -771,15 +801,21 @@ function renderTasks(tasks) {
 }
 
 function renderTaskCard(t) {
-  const statusClass = { PENDING: 'pending', IN_PROGRESS: 'progress', DONE: 'done', COMPLETED: 'done' }[t.status] || 'pending';
-  const statusLabel = { PENDING: '⭕ Pending', IN_PROGRESS: '🔄 In Progress', DONE: '✅ Done', COMPLETED: '✅ Done', CANCELLED: '🚫 Cancelled' }[t.status] || t.status;
-  const isDone = t.status === 'DONE' || t.status === 'COMPLETED';
+  // For recurring tasks: check today's dailyCompletions entry first so the card reflects
+  // what was actually done today, even after a midnight status reset.
+  const _today = new Date().toISOString().slice(0, 10);
+  const _effectiveStatus = (t.recurring && t.dailyCompletions && t.dailyCompletions[_today])
+    ? t.dailyCompletions[_today]
+    : (t.status || 'PENDING');
+  const statusClass = { PENDING: 'pending', IN_PROGRESS: 'progress', DONE: 'done', COMPLETED: 'done' }[_effectiveStatus] || 'pending';
+  const statusLabel = { PENDING: '⭕ Pending', IN_PROGRESS: '🔄 In Progress', DONE: '✅ Done', COMPLETED: '✅ Done', CANCELLED: '🚫 Cancelled' }[_effectiveStatus] || _effectiveStatus;
+  const isDone = _effectiveStatus === 'DONE' || _effectiveStatus === 'COMPLETED';
   const freqIds = _getFrequentIds();
   const isFrequent = freqIds.includes(t.id);
   const isLongDesc = (t.description || '').length > 100;
 
   return `
-    <div class="card" data-id="${t.id}">
+    <div class="card${isDone ? ' task-done' : ''}" data-id="${t.id}" data-priority="${t.priority || 'MEDIUM'}">
       <div class="card-title">
         <span style="${isDone ? 'text-decoration:line-through;opacity:0.6' : ''}">${esc(t.title)}</span>
         ${badgePriority(t.priority)}
@@ -808,10 +844,11 @@ function renderTaskCard(t) {
           </ul>
         </div>` : ''}
       <div class="card-actions">
-        <button class="btn-status ${statusClass}" onclick="cycleStatus('${t.id}', '${t.status}')">${statusLabel}</button>
+        <button class="btn-status ${statusClass}" onclick="cycleStatus('${t.id}', '${_effectiveStatus}')">${statusLabel}</button>
         <button class="btn-icon" onclick="openEditTask('${t.id}')" title="Edit task">✏️</button>
         <button class="btn-icon" onclick="openTaskCollab('${t.id}')" title="Collaborators">👥</button>
-        ${!isDone ? `<button class="btn-icon" onclick="generateBreakdown('${t.id}')">🤖 AI</button>` : ''}
+        ${!isDone ? `<button class="btn-icon" onclick="generateBreakdown('${t.id}')" title="AI subtask breakdown">🤖</button>` : ''}
+        <button class="btn-icon btn-ai-ask" onclick="openAiWithTask('${t.id}','${esc(t.title)}')" title="Ask AI about this task">✨ AI</button>
         <button class="btn-icon${isFrequent ? ' bell-active' : ''}" onclick="toggleFrequentNotify('${t.id}')" title="${isFrequent ? 'Disable frequent reminders' : 'Notify me frequently'}">🔔</button>
         <button class="btn-icon" onclick="deleteTask('${t.id}')">🗑</button>
       </div>
@@ -875,7 +912,15 @@ async function cycleStatus(id, current) {
 
   // Optimistic in-place update — no page reload
   const taskIdx = allTasks.findIndex(t => t.id === id);
-  if (taskIdx !== -1) allTasks[taskIdx].status = next;
+  if (taskIdx !== -1) {
+    allTasks[taskIdx].status = next;
+    // For recurring tasks: also update today's dailyCompletions so the card renders correctly
+    if (allTasks[taskIdx].recurring) {
+      const _tod = new Date().toISOString().slice(0, 10);
+      if (!allTasks[taskIdx].dailyCompletions) allTasks[taskIdx].dailyCompletions = {};
+      allTasks[taskIdx].dailyCompletions[_tod] = next;
+    }
+  }
 
   // Re-render the single card immediately
   const cardEl = document.querySelector(`.card[data-id="${id}"]`);
@@ -905,6 +950,27 @@ async function generateBreakdown(id) {
     toast('AI breakdown added!');
     loadTasks();
   } catch (err) { toast(err.message, 'error'); }
+}
+
+/**
+ * Open the advanced AI chat overlay pre-loaded with context about a specific task.
+ * The user can then ask the AI anything — plan, help, suggest, break down, etc.
+ */
+function openAiWithTask(taskId, taskTitle) {
+  const overlay = document.getElementById('aiChatOverlay');
+  const fab     = document.getElementById('aiFab');
+  const input   = document.getElementById('chatInput');
+  if (!overlay) return;
+  overlay.classList.remove('hidden');
+  if (fab) fab.classList.add('open');
+  loadChatHistory();
+  // Pre-fill the chat input with task context so the user can immediately ask
+  if (input) {
+    input.value = `Help me with this task: "${taskTitle}" — `;
+    input.focus();
+    // Place cursor at the end
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
 }
 
 function toggleSubtasks(taskId) {
@@ -2012,7 +2078,7 @@ async function saveNewWorkout() {
   const name = (el('newWorkoutNameInput')?.value || '').trim();
   if (!name) { toast('Please enter a workout name', 'error'); return; }
   try {
-    await apiPost('/api/workouts', { name, status: 'PENDING' });
+    await apiPost('/api/workouts', { name, status: 'PENDING', workoutDate: new Date().toISOString().slice(0, 10) });
     cancelNewWorkout();
     toast('Workout created! 💪', 'success');
     loadActiveWorkouts();
@@ -2321,15 +2387,15 @@ async function searchUsers() {
 
 function renderUserSearchResults(users) {
   const el = document.getElementById('userSearchResults');
-  if (!users.length) { el.innerHTML = '<div class="user-result-item">No users found</div>'; return; }
+  if (!users.length) { el.innerHTML = '<div class="ppl-search-empty">No users found</div>'; return; }
   el.innerHTML = users.map(u => `
-    <div class="user-result-item insta-user-row" onclick="openThread('${esc(u.id)}','${esc(u.name || u.email)}')">
-      <div class="insta-avatar-sm">${esc((u.name || u.email || '?').charAt(0).toUpperCase())}</div>
-      <div style="flex:1">
-        <div class="user-result-name">${esc(u.name || u.email)}</div>
-        <div class="user-result-email">${esc(u.email)}</div>
+    <div class="ppl-user-row" onclick="openThread('${esc(u.id)}','${esc(u.name || u.email)}')">
+      <div class="ppl-user-avatar">${esc((u.name || u.email || '?').charAt(0).toUpperCase())}</div>
+      <div class="ppl-user-info">
+        <div class="ppl-user-name">${esc(u.name || u.email)}</div>
+        <div class="ppl-user-email">${esc(u.email)}</div>
       </div>
-      <button class="btn-primary btn-xs">Chat</button>
+      <button class="ppl-chat-btn">Chat ↗</button>
     </div>`).join('');
 }
 
@@ -2347,24 +2413,33 @@ async function loadConversations() {
 function renderConversations(convs) {
   const listEl = document.getElementById('conversationsList');
   if (!convs.length) {
-    listEl.innerHTML = `<div class="insta-empty-convos">
-      <div style="font-size:2.5rem">💬</div>
-      <p>No conversations yet.</p>
-      <p style="font-size:0.8rem;color:var(--text-muted)">Tap <strong>New</strong> to search for people.</p>
-    </div>`;
+    listEl.innerHTML = `
+      <div class="ppl-empty">
+        <div class="ppl-empty-icon">💬</div>
+        <p class="ppl-empty-title">No conversations yet</p>
+        <p class="ppl-empty-hint">Tap <strong>+</strong> to find people and start chatting</p>
+      </div>`;
     return;
   }
   listEl.innerHTML = convs.map(c => {
-    const initials = (c.peerName || '?').charAt(0).toUpperCase();
-    const preview  = (c.lastMessage || '').slice(0, 50);
+    // Guard: if peerName looks like a hex MongoDB ID, fall back to '?'
+    const safeName = (c.peerName && !/^[0-9a-f]{20,}$/i.test(c.peerName)) ? c.peerName : '?';
+    const initials = safeName.trim().charAt(0).toUpperCase();
+    const preview  = (c.lastMessage || '').slice(0, 55);
+    const colorIdx = Math.abs((c.peerId || '').charCodeAt(0) % 6);
+    const colors   = ['#6c63ff','#22c55e','#f59e0b','#ec4899','#06b6d4','#a855f7'];
+    const clr      = colors[colorIdx];
     return `
-    <div class="insta-convo-row" onclick="openThread('${esc(c.peerId)}','${esc(c.peerName)}')">
-      <div class="insta-avatar">${initials}</div>
-      <div class="insta-convo-info">
-        <div class="insta-convo-name">${esc(c.peerName)}</div>
-        <div class="insta-convo-preview">${preview ? esc(preview) : '<em>Say hi!</em>'}</div>
+    <div class="ppl-convo-row" onclick="openThread('${esc(c.peerId)}','${esc(safeName)}')">
+      <div class="ppl-convo-avatar" style="background:${clr}22;color:${clr};border:2px solid ${clr}44">${initials}</div>
+      <div class="ppl-convo-body">
+        <div class="ppl-convo-top">
+          <span class="ppl-convo-name">${esc(safeName)}</span>
+          ${c.unread > 0 ? `<span class="ppl-unread-badge">${c.unread > 9 ? '9+' : c.unread}</span>` : ''}
+        </div>
+        <div class="ppl-convo-preview ${c.unread > 0 ? 'unread' : ''}">${preview ? esc(preview) : '<em>Say hi! 👋</em>'}</div>
       </div>
-      ${c.unread > 0 ? `<span class="insta-unread-badge">${c.unread}</span>` : ''}
+      <svg class="ppl-convo-arrow" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
     </div>`;
   }).join('');
 }
@@ -2386,9 +2461,13 @@ async function openThread(peerId, peerName) {
   document.getElementById('chatThreadTitle').textContent = peerName;
   const avatar = document.getElementById('chatPeerAvatar');
   if (avatar) avatar.textContent = (peerName || '?').charAt(0).toUpperCase();
+  const statusEl = document.getElementById('chatPeerStatus');
+  if (statusEl) statusEl.textContent = '';
   // Instagram-style: hide list, show chat (full-screen)
   document.getElementById('peopleListView').classList.add('hidden');
   document.getElementById('chatThread').classList.remove('hidden');
+  // Hide AI FAB so it doesn't overlap the chat send button
+  document.getElementById('aiFab')?.classList.add('hidden-fab');
   await refreshThread();
   if (threadPollTimer) clearInterval(threadPollTimer);
   threadPollTimer = setInterval(refreshThread, 5000);
@@ -2400,6 +2479,8 @@ function closeThread() {
   currentPeerName = null;
   document.getElementById('chatThread').classList.add('hidden');
   document.getElementById('peopleListView').classList.remove('hidden');
+  // Restore AI FAB
+  document.getElementById('aiFab')?.classList.remove('hidden-fab');
   loadConversations();
 }
 
@@ -2435,8 +2516,10 @@ async function refreshThread() {
     const myId = localStorage.getItem('userId') || '';
     const containerEl = document.getElementById('threadMessages');
     const wasAtBottom = containerEl.scrollHeight - containerEl.scrollTop <= containerEl.clientHeight + 60;
-    renderCollabMessages(res.data || [], myId, containerEl);
-    if (wasAtBottom || (res.data||[]).length < 5) containerEl.scrollTop = containerEl.scrollHeight;
+    // Filter out task-specific discussion messages — they belong in the task discuss modal only
+    const dmMessages = (res.data || []).filter(m => !m.taskId);
+    renderCollabMessages(dmMessages, myId, containerEl);
+    if (wasAtBottom || dmMessages.length < 5) containerEl.scrollTop = containerEl.scrollHeight;
     refreshUnreadBadge();
   } catch (_) {}
 }
@@ -2466,6 +2549,7 @@ async function sendThreadMessage() {
   const content = (inp.value || '').trim();
   if (!content || !currentPeerId) return;
   inp.value = '';
+  inp.style.height = 'auto';
   try {
     await apiPost('/api/messages', { recipientId: currentPeerId, content });
     await refreshThread();
@@ -2477,6 +2561,13 @@ document.getElementById('threadInput').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendThreadMessage(); }
 });
 
+// Auto-resize textarea as user types
+document.getElementById('threadInput').addEventListener('input', function() {
+  this.style.height = 'auto';
+  this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+});
+
+let _lastUnreadCount = 0;
 async function refreshUnreadBadge() {
   try {
     const res = await apiGet('/api/messages/unread-count');
@@ -2487,6 +2578,16 @@ async function refreshUnreadBadge() {
       if (count > 0) badge.classList.remove('hidden');
       else badge.classList.add('hidden');
     }
+    // Fire a native notification when unread count grows
+    if (count > _lastUnreadCount && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      const _mp = _loadNotifPrefs();
+      playNotificationTone(_mp.notifTone || 'chime');
+      new Notification('💬 New message received', {
+        body: `You have ${count} unread message${count > 1 ? 's' : ''}`,
+        icon: '/assets/todo.icon'
+      });
+    }
+    _lastUnreadCount = count;
   } catch (e) { /* silent */ }
 }
 
@@ -2961,7 +3062,8 @@ async function fetchActivityMap() {
     }
     if (workoutsRes.status === 'fulfilled') {
       (workoutsRes.value.data || []).forEach(w => {
-        if (w.date || w.workoutDate) addDate(w.date || w.workoutDate, 'workout');
+        const wDate = w.date || w.workoutDate || (w.createdAt ? w.createdAt.slice(0, 10) : null);
+        if (wDate) addDate(wDate, 'workout');
       });
     }
     if (notesRes.status === 'fulfilled') {
@@ -3050,6 +3152,18 @@ async function openDayPopup(dateStr) {
   const bodyEl  = document.getElementById('calDayPopupBody');
   if (!popup) return;
 
+  // Safely extract a "YYYY-MM-DD" string from any date format Jackson might return:
+  // ISO string "2026-03-07T15:30:00", plain "2026-03-07", or array [2026,3,7,...]
+  function _ds(val) {
+    if (!val) return '';
+    if (Array.isArray(val)) {
+      // [year, month, day, ...]  — month is 1-based in Java LocalDate/LocalDateTime
+      const y = val[0], m = String(val[1]).padStart(2,'0'), d = String(val[2]).padStart(2,'0');
+      return `${y}-${m}-${d}`;
+    }
+    return String(val).slice(0, 10);
+  }
+
   const d = new Date(dateStr + 'T00:00:00');
   titleEl.textContent = d.toLocaleDateString(undefined, { weekday:'long', year:'numeric', month:'long', day:'numeric' });
   bodyEl.innerHTML = '<div class="loading">Loading activity…</div>';
@@ -3067,20 +3181,41 @@ async function openDayPopup(dateStr) {
 
     // Tasks
     const tasks = (tasksRes.status === 'fulfilled' ? (tasksRes.value.data || []) : [])
-      .filter(t => (t.scheduledDate||'').slice(0,10) === dateStr
-                || (t.dueDate||'').slice(0,10) === dateStr
-                || (t.createdAt||'').slice(0,10) === dateStr);
+      .filter(t => _ds(t.scheduledDate) === dateStr
+                || _ds(t.dueDate)       === dateStr
+                || _ds(t.createdAt)     === dateStr
+                || _ds(t.completedAt)   === dateStr);
     if (tasks.length) {
       html += `<div class="cal-popup-section-hd">✅ Tasks</div>`;
       html += tasks.map(t => {
-        const status = (t.status||'PENDING').toUpperCase();
+        // === Historical status reconstruction ===
+        // Priority 1: recurring tasks have a dailyCompletions map → use that date's record
+        // Priority 2: completedAt / startTime timestamps for non-recurring tasks
+        // Priority 3: fallback to live status
+        let status;
+        if (t.recurring && t.dailyCompletions && t.dailyCompletions[dateStr]) {
+          // Per-day record exists — use it (immune to midnight resets and today's changes)
+          status = t.dailyCompletions[dateStr].toUpperCase();
+        } else {
+          const completedOnDate = _ds(t.completedAt);
+          const startedOnDate   = _ds(t.startTime);
+          if (completedOnDate && completedOnDate <= dateStr) {
+            status = 'DONE';
+          } else if (completedOnDate && completedOnDate > dateStr) {
+            status = 'PENDING';
+          } else if ((t.status === 'IN_PROGRESS') && startedOnDate && startedOnDate > dateStr) {
+            status = 'PENDING';
+          } else {
+            status = (t.status || 'PENDING').toUpperCase();
+          }
+        }
         const isDone = status === 'DONE' || status === 'COMPLETED';
         const isInProg = status === 'IN_PROGRESS';
         const dotCls = isDone ? 'done' : isInProg ? 'inprog' : '';
         const statusColor = isDone ? '#22c55e' : isInProg ? '#6c63ff' : '#f59e0b';
         const priColor = (t.priority||'MEDIUM') === 'HIGH' || (t.priority||'MEDIUM') === 'URGENT' ? '#ef4444'
                        : (t.priority||'MEDIUM') === 'LOW' ? '#94a3b8' : '#f59e0b';
-        const dueStr = t.dueDate ? `<span style="color:var(--text-muted);font-size:0.7rem">📅 Due: ${t.dueDate.slice(0,10)}</span>` : '';
+        const dueStr = t.dueDate ? `<span style="color:var(--text-muted);font-size:0.7rem">📅 Due: ${_ds(t.dueDate)}</span>` : '';
         const remStr = (t.reminderTimes && t.reminderTimes.length) ? `<span style="color:#f59e0b;font-size:0.7rem">⏰ ${t.reminderTimes.length} reminder(s)</span>` : '';
         const descStr = t.description ? `<div style="font-size:0.72rem;color:var(--text-secondary);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px">${esc(t.description.slice(0,60))}${t.description.length>60?'…':''}</div>` : '';
         return `<div class="cal-popup-task" onclick="closeDayPopup();closeCalendarOverlay();openEditTask('${t.id}')" style="cursor:pointer">
@@ -3100,7 +3235,8 @@ async function openDayPopup(dateStr) {
 
     // Workouts
     const workouts = (workoutsRes.status === 'fulfilled' ? (workoutsRes.value.data || []) : [])
-      .filter(w => ((w.date||w.workoutDate)||'').slice(0,10) === dateStr);
+      .filter(w => _ds(w.date || w.workoutDate) === dateStr
+                || _ds(w.createdAt)             === dateStr);
     if (workouts.length) {
       html += `<div class="cal-popup-section-hd" style="margin-top:0.75rem">💪 Workouts</div>`;
       html += workouts.map(w => {
@@ -3125,7 +3261,7 @@ async function openDayPopup(dateStr) {
 
     // Notes
     const notes = (notesRes.status === 'fulfilled' ? (notesRes.value.data || []) : [])
-      .filter(n => (n.createdAt||'').slice(0,10) === dateStr || (n.updatedAt||'').slice(0,10) === dateStr);
+      .filter(n => _ds(n.createdAt) === dateStr || _ds(n.updatedAt) === dateStr);
     if (notes.length) {
       html += `<div class="cal-popup-section-hd" style="margin-top:0.75rem">📝 Notes</div>`;
       html += notes.map(n => `
@@ -3140,7 +3276,7 @@ async function openDayPopup(dateStr) {
 
     // Goals
     const goals = (goalsRes.status === 'fulfilled' ? (goalsRes.value.data || []) : [])
-      .filter(g => _localDateStr(g.targetDate) === dateStr);
+      .filter(g => _ds(g.targetDate) === dateStr);
     if (goals.length) {
       html += `<div class="cal-popup-section-hd" style="margin-top:0.75rem">🎯 Goals</div>`;
       html += goals.map(g => {
@@ -3156,7 +3292,7 @@ async function openDayPopup(dateStr) {
             <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;margin-top:2px">
               <span style="font-size:0.68rem;font-weight:700;padding:1px 6px;border-radius:10px;background:${gColor}22;color:${gColor};border:1px solid ${gColor}55">${gStatus}</span>
               ${progPct != null ? `<span style="font-size:0.68rem;color:var(--text-muted)">${progPct}%</span>` : ''}
-              <span style="font-size:0.68rem;color:var(--text-muted)">📅 ${_localDateStr(g.targetDate)}</span>
+              <span style="font-size:0.68rem;color:var(--text-muted)">📅 ${_ds(g.targetDate)}</span>
             </div>
             ${progBar}
           </div>
@@ -3707,7 +3843,13 @@ async function startFocusSession() {
 /** Parse either ISO string or LocalDateTime array from Spring */
 function _parseLocalDateTime(v) {
   if (!v) return new Date();
-  if (typeof v === 'string') return new Date(v);
+  if (typeof v === 'string') {
+    // Spring Boot serialises LocalDateTime with nanoseconds e.g. "2026-03-07T14:04:00.000000000"
+    // which browsers reject → Invalid Date → timer fires instantly.
+    // Strip any sub-millisecond digits so we keep only up to 3 decimal places.
+    const sanitized = v.replace(/(\.\d{3})\d+/, '$1');
+    return new Date(sanitized);
+  }
   if (Array.isArray(v)) {
     // [year, month(1-indexed), day, hour, min, sec?, nano?]
     return new Date(v[0], v[1]-1, v[2], v[3]||0, v[4]||0, v[5]||0);
@@ -3851,28 +3993,29 @@ function _renderWeekBlock(r, compact) {
     <div class="wr-day-labels">${heatLabels}</div>
     <div class="wr-heatmap">${heatCells}</div>`;
   const pct      = Math.round(r.consistencyPercent || 0);
-  const tasksD   = r.totalTasksCompleted || 0;
+  const tasksD   = r.totalTasksCompleted  || 0;
   const workoutsD= r.totalWorkoutsCompleted || 0;
   const streak   = r.currentStreak || 0;
-  const tasksTotal = r.totalTasksCreated || r.totalTasks || 0;
+  const tasksTotal   = r.totalTasksTracked   || tasksD || 0;
+  const workoutsTotal= r.totalWorkoutsTracked || workoutsD || 0;
   const bar = n => '█'.repeat(Math.min(n,10)) + '░'.repeat(Math.max(0,10-Math.min(n,10)));
   const pctCol = pct >= 75 ? '#22c55e' : pct >= 40 ? '#f59e0b' : '#ef4444';
   return `
     <div class="wr-summary-banner" style="background:linear-gradient(135deg,rgba(108,99,255,0.18),rgba(108,99,255,0.05));border:1px solid rgba(108,99,255,0.25);border-radius:12px;padding:0.85rem 1rem;margin-bottom:0.75rem">
       <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:0.4rem">📊 Weekly Summary</div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:0.5rem;text-align:center">
-        <div><div style="font-size:1.4rem;font-weight:800;color:var(--accent)">${tasksD}</div><div style="font-size:0.65rem;color:var(--text-muted)">✅ Tasks<br/>Done</div></div>
-        <div><div style="font-size:1.4rem;font-weight:800;color:#22c55e">${workoutsD}</div><div style="font-size:0.65rem;color:var(--text-muted)">💪 Workouts<br/>Done</div></div>
+        <div><div style="font-size:1.4rem;font-weight:800;color:var(--accent)">${tasksD}${tasksTotal > tasksD ? '<span style="font-size:0.75rem;opacity:0.6;">/' + tasksTotal + '</span>' : ''}</div><div style="font-size:0.65rem;color:var(--text-muted)">✅ Tasks<br/>Done</div></div>
+        <div><div style="font-size:1.4rem;font-weight:800;color:#22c55e">${workoutsD}${workoutsTotal > workoutsD ? '<span style="font-size:0.75rem;opacity:0.6;">/' + workoutsTotal + '</span>' : ''}</div><div style="font-size:0.65rem;color:var(--text-muted)">💪 Workouts<br/>Done</div></div>
         <div><div style="font-size:1.4rem;font-weight:800;color:${pctCol}">${pct}%</div><div style="font-size:0.65rem;color:var(--text-muted)">🎯 Consis-<br/>tency</div></div>
         <div><div style="font-size:1.4rem;font-weight:800;color:#f59e0b">${streak}</div><div style="font-size:0.65rem;color:var(--text-muted)">🔥 Day<br/>Streak</div></div>
       </div>
     </div>
     <div style="margin-bottom:0.5rem">
-      <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:3px">Tasks <span style="color:var(--text);font-weight:600">${tasksD}${tasksTotal ? ' / ' + tasksTotal : ''}</span></div>
+      <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:3px">Tasks <span style="color:var(--text);font-weight:600">${tasksD}${tasksTotal > tasksD ? ' / ' + tasksTotal : (tasksD ? '' : ' — none completed yet')}</span></div>
       <div style="font-family:monospace;font-size:0.8rem;color:#6c63ff;letter-spacing:1px">${bar(tasksD)}</div>
     </div>
     <div style="margin-bottom:0.75rem">
-      <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:3px">Workouts <span style="color:var(--text);font-weight:600">${workoutsD}</span></div>
+      <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:3px">Workouts <span style="color:var(--text);font-weight:600">${workoutsD}${workoutsTotal > workoutsD ? ' / ' + workoutsTotal : (workoutsD ? '' : ' — none completed yet')}</span></div>
       <div style="font-family:monospace;font-size:0.8rem;color:#22c55e;letter-spacing:1px">${bar(workoutsD)}</div>
     </div>
     <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:4px">Daily Activity</div>
@@ -4039,24 +4182,8 @@ async function _loadTaskDiscussMessages() {
   try {
     const res  = await apiGet(`/api/messages/task/${_discussTaskId}`);
     const msgs = res.data || [];
-    if (!msgs.length) {
-      msgEl.innerHTML = '<p style="text-align:center;color:var(--text-muted);font-size:0.85rem;padding:1rem">No messages yet. Start the discussion!</p>';
-      return;
-    }
     const wasAtBottom = msgEl.scrollHeight - msgEl.scrollTop - msgEl.clientHeight < 60;
-    msgEl.innerHTML = msgs.map(m => {
-      const mine = m.senderId === myId;
-      const time = m.createdAt ? (Array.isArray(m.createdAt)
-        ? `${String(m.createdAt[3]||0).padStart(2,'0')}:${String(m.createdAt[4]||0).padStart(2,'0')}`
-        : String(m.createdAt).slice(11,16)) : '';
-      return `<div class="insta-msg-row ${mine ? 'mine' : 'theirs'}">
-        <div class="insta-bubble ${mine ? 'mine' : ''}">
-          ${!mine ? `<div class="insta-bubble-sender">${esc(_userNameCache[m.senderId] || 'User')}</div>` : ''}
-          <div class="insta-bubble-text">${esc(m.content)}</div>
-          <div class="insta-bubble-time">${time}</div>
-        </div>
-      </div>`;
-    }).join('');
+    renderCollabMessages(msgs, myId, msgEl);
     if (wasAtBottom) msgEl.scrollTop = msgEl.scrollHeight;
   } catch (_) {}
 }
@@ -4142,7 +4269,13 @@ function openSettingsModal() {
 }
 
 function _loadNotifPrefs() {
-  try { return JSON.parse(localStorage.getItem('notifPrefs') || '{}'); } catch { return {}; }
+  try {
+    const saved = JSON.parse(localStorage.getItem('notifPrefs') || '{}');
+    // Spread defaults so enablePush/notifTone are always truthy even on first load
+    return { enablePush: true, notifTone: 'chime', notifTimes: [], ...saved };
+  } catch {
+    return { enablePush: true, notifTone: 'chime', notifTimes: [] };
+  }
 }
 
 async function saveNotificationSettings() {
@@ -4151,9 +4284,11 @@ async function saveNotificationSettings() {
     notifTimes:       [..._settingsNotifTimes],
     enablePush:       document.getElementById('settingsEnablePush')?.checked ?? true,
     enableEmail:      document.getElementById('settingsEnableEmail')?.checked ?? true,
+    notifTone:        document.getElementById('settingsNotifTone')?.value || 'chime',
   };
   localStorage.setItem('notifPrefs', JSON.stringify(prefs));
   _startFrequentNotifyInterval();
+  _startClockNotifier();
   try {
     await apiPatch('/api/users/me/notification-prefs', prefs);
   } catch (_) { /* best-effort */ }
@@ -4179,6 +4314,71 @@ function addSettingsNotifTime() {
 function removeSettingsNotifTime(i) {
   _settingsNotifTimes.splice(i, 1);
   _renderSettingsNotifTimes();
+}
+
+// ==========================================================================
+// CLOCK-BASED ALARM & SCHEDULED NOTIFICATION CHECKER
+// ==========================================================================
+let _clockNotifTimer = null;
+let _notifiedTimeKeys = {}; // prevent double-firing per HH:MM per day
+
+function _startClockNotifier() {
+  if (_clockNotifTimer) clearInterval(_clockNotifTimer);
+  _checkClockNotifications(); // run immediately
+  _clockNotifTimer = setInterval(_checkClockNotifications, 30000); // every 30s
+}
+
+async function _checkClockNotifications() {
+  const prefs = _loadNotifPrefs();
+  if (!prefs.enablePush) return;
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+
+  const now  = new Date();
+  const HH   = String(now.getHours()).padStart(2, '0');
+  const MM   = String(now.getMinutes()).padStart(2, '0');
+  const hhmm = `${HH}:${MM}`;
+  const today = now.toDateString();
+
+  // --- 1. Fire task alarms ---
+  if (allTasks && allTasks.length) {
+    for (const task of allTasks) {
+      if (!task.alarmTime || task.alarmFired) continue;
+      const alarmDt = new Date(task.alarmTime);
+      if (now >= alarmDt) {
+        playNotificationTone(prefs.notifTone || 'chime');
+        try {
+          new Notification('⏰ Task Alarm: ' + task.title, {
+            body: (task.description || 'Your task alarm is ringing!').slice(0, 100),
+            icon: '/assets/todo.icon'
+          });
+        } catch (_) {}
+        task.alarmFired = true; // optimistic local update
+        try { await apiPatch(`/api/tasks/${task.id}/alarm-fired`, {}); } catch (_) {}
+      }
+    }
+  }
+
+  // --- 2. Fire scheduled daily notification times ---
+  const notifTimes = prefs.notifTimes || (prefs.dailySummaryTime ? [prefs.dailySummaryTime] : []);
+  for (const t of notifTimes) {
+    const key = `${today}|${t}`;
+    if (t === hhmm && !_notifiedTimeKeys[key]) {
+      _notifiedTimeKeys[key] = true;
+      playNotificationTone(prefs.notifTone || 'chime');
+      const pending = allTasks.filter(tk => tk.status === 'PENDING' || tk.status === 'IN_PROGRESS');
+      try {
+        new Notification('📋 Daily Task Reminder', {
+          body: pending.length
+            ? `You have ${pending.length} pending task${pending.length > 1 ? 's' : ''}. Stay on track! 🔥`
+            : 'All caught up! Great work today! 🎉',
+          icon: '/assets/todo.icon'
+        });
+      } catch (_) {}
+    }
+  }
+
+  // Purge old keys (only keep today)
+  Object.keys(_notifiedTimeKeys).forEach(k => { if (!k.startsWith(today)) delete _notifiedTimeKeys[k]; });
 }
 
 // ==========================================================================
@@ -4471,30 +4671,59 @@ document.addEventListener('DOMContentLoaded', () => {
 function renderCollabMessages(messages, currentUserId, containerEl) {
   if (!containerEl) return;
   if (!messages || !messages.length) {
-    containerEl.innerHTML = '<p class="loading">No messages yet. Start the conversation!</p>';
+    containerEl.innerHTML = `
+      <div class="dm-empty">
+        <div class="dm-empty-icon">👋</div>
+        <p class="dm-empty-text">No messages yet</p>
+        <p class="dm-empty-hint">Say hi and start the conversation!</p>
+      </div>`;
     return;
   }
 
   let lastSenderId = null;
+  let lastDate     = null;
+
   containerEl.innerHTML = messages.map(m => {
-    const isMe   = m.senderId === currentUserId;
-    const cls    = isMe ? 'mine' : 'theirs';
-    const initials = ((m.senderName || m.senderId || '?').trim().charAt(0)).toUpperCase();
-    const showHeader = m.senderId !== lastSenderId;
-    lastSenderId = m.senderId;
+    const isMe    = m.senderId === currentUserId;
+    const displayName = m.senderName && !/^[0-9a-f]{20,}$/i.test(m.senderName)
+      ? m.senderName
+      : (!isMe ? (currentPeerName || 'User') : 'Me');
+    const initials= (displayName.trim().charAt(0)).toUpperCase();
+    const showAvatar = m.senderId !== lastSenderId && !isMe;
+    lastSenderId  = m.senderId;
 
-    const ts = m.createdAt
-      ? new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      : '';
+    // Parse timestamp
+    let displayTime = '';
+    let msgDate     = '';
+    if (m.createdAt) {
+      let d;
+      if (Array.isArray(m.createdAt)) {
+        d = new Date(m.createdAt[0], m.createdAt[1]-1, m.createdAt[2], m.createdAt[3]||0, m.createdAt[4]||0);
+      } else {
+        d = new Date(String(m.createdAt).replace(/(\.\d{3})\d+/,'$1'));
+      }
+      displayTime = d.toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' });
+      msgDate     = d.toLocaleDateString();
+    }
 
-    return `
-      <div class="collab-msg-item ${isMe ? 'flex-row-reverse' : ''}">
-        ${!isMe ? `<div class="collab-avatar">${esc(initials)}</div>` : ''}
-        <div>
-          ${showHeader && !isMe ? `<div class="bubble-sender">${esc(m.senderName || 'User')}</div>` : ''}
-          <div class="collab-msg-body chat-bubble ${cls}">
-            <div class="collab-msg-text">${esc(m.content || '')}</div>
-            <div class="collab-msg-time bubble-ts">${ts}</div>
+    // Date separator
+    let separator = '';
+    if (msgDate && msgDate !== lastDate) {
+      lastDate  = msgDate;
+      const now = new Date().toLocaleDateString();
+      const yesterday = new Date(Date.now()-86400000).toLocaleDateString();
+      const label = msgDate === now ? 'Today' : msgDate === yesterday ? 'Yesterday' : msgDate;
+      separator = `<div class="dm-date-sep"><span>${label}</span></div>`;
+    }
+
+    return `${separator}
+      <div class="dm-msg-row ${isMe ? 'me' : 'them'}">
+        ${!isMe ? `<div class="dm-msg-avatar ${showAvatar ? '' : 'invisible'}">${esc(initials)}</div>` : ''}
+        <div class="dm-msg-group">
+          ${showAvatar && !isMe ? `<div class="dm-msg-sender">${esc(displayName)}</div>` : ''}
+          <div class="dm-bubble ${isMe ? 'sent' : 'recv'}">
+            <span class="dm-bubble-text">${esc(m.content || '')}</span>
+            <span class="dm-bubble-time">${displayTime}</span>
           </div>
         </div>
       </div>`;

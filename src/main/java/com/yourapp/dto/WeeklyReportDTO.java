@@ -15,7 +15,9 @@ public class WeeklyReportDTO {
     private LocalDate weekEnd;
 
     private int totalTasksCompleted;
+    private int totalTasksTracked;     // tasks created/due/scheduled/completed this week
     private int totalWorkoutsCompleted;
+    private int totalWorkoutsTracked;  // all workouts this week (any status)
     private Double averageCaloriesNet;
 
     private LocalDate highestProductivityDay;

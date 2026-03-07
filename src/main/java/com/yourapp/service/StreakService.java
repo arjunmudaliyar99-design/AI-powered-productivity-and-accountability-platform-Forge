@@ -86,13 +86,40 @@ public class StreakService {
      * Streak rules:
      * - If last date was yesterday → increment
      * - If last date is today → no change (already counted today)
+     * - If gap < 0 (completing an old/past-scheduled task) → no change (don’t disturb current streak)
      * - If gap > 1 day (or no previous) → reset to 1
      */
     private int computeNewStreak(int current, LocalDate lastDate, LocalDate today) {
         if (lastDate == null) return 1;
         long gap = ChronoUnit.DAYS.between(lastDate, today);
-        if (gap == 0) return current;        // same day, no change
-        if (gap == 1) return current + 1;    // consecutive day
-        return 1;                             // streak broken
+        if (gap <= 0) return current;    // same day or past date: no change
+        if (gap == 1) return current + 1; // consecutive day
+        return 1;                          // streak broken
     }
-}
+
+    /**
+     * Called when a task is un-completed (DONE → PENDING).
+     * Decrements the task streak by 1 IF and ONLY IF:
+     *   - lastTaskDate is today (the streak was incremented today), AND
+     *   - no other task was completed today (so removing this one removes today’s contribution).
+     */
+    public void recordTaskUncompleted(String userId, LocalDate today,
+                                      com.yourapp.repository.TaskRepository taskRepository) {
+        UserStreak streak = getOrCreate(userId);
+        if (!today.equals(streak.getLastTaskDate())) return; // streak wasn’t incremented today
+        // Count tasks completed today (excluding the one just un-completed, already reverted in DB)
+        java.time.LocalDateTime dayStart = today.atStartOfDay();
+        java.time.LocalDateTime dayEnd   = today.plusDays(1).atStartOfDay();
+        long otherCompletionsToday = taskRepository
+                .findByUserIdAndCompletedAtBetween(userId, dayStart, dayEnd)
+                .size();
+        if (otherCompletionsToday == 0 && streak.getTaskStreak() > 0) {
+            // Nobody else completed today — roll back the streak increment
+            streak.setTaskStreak(streak.getTaskStreak() - 1);
+            // Roll lastTaskDate back to the day before today
+            streak.setLastTaskDate(today.minusDays(1));
+            streak.setUpdatedAt(LocalDateTime.now());
+            userStreakRepository.save(streak);
+            log.debug("Streak rollback for user {} → {}", userId, streak.getTaskStreak());
+        }
+    }}

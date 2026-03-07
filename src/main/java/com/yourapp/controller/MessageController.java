@@ -118,9 +118,10 @@ public class MessageController {
         if (peerId == null || peerId.isBlank()) return ResponseEntity.badRequest()
                 .body(ApiResponse.error("peerId is required"));
         try {
-            List<Message> msgs = messageRepository
-                    .findBySenderIdAndRecipientIdOrSenderIdAndRecipientIdOrderByCreatedAtAsc(
-                            me.getId(), peerId, peerId, me.getId());
+            // Only fetch direct messages (taskId == null) — task discussion messages are
+            // served separately via /api/messages/task/{taskId} and must not appear in DM threads.
+            List<Message> msgs = messageRepository.findDirectMessagesBetween(me.getId(), peerId);
+            msgs.sort(Comparator.comparing(Message::getCreatedAt, Comparator.nullsFirst(Comparator.naturalOrder())));
             if (msgs == null) msgs = Collections.emptyList();
 
             // Mark incoming messages as read

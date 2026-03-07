@@ -63,7 +63,25 @@ public class PerformanceScoreService {
     public PerformanceScoreDTO calculate(String userId, LocalDate date) {
 
         // --- Task component ---
-        List<Task> allTasks = taskRepository.findByUserIdAndScheduledDate(userId, date);
+        // Count tasks that were scheduled for this date OR completed on this date.
+        // Using a Set to deduplicate by ID (a task can match both criteria).
+        LocalDateTime dayStart = date.atStartOfDay();
+        LocalDateTime dayEnd   = date.plusDays(1).atStartOfDay();
+
+        List<Task> scheduledTasks   = taskRepository.findByUserIdAndScheduledDate(userId, date);
+        List<Task> dueTodayTasks    = taskRepository.findByUserIdAndDueDateBetween(userId, dayStart, dayEnd);
+        List<Task> completedToday   = taskRepository.findByUserIdAndCompletedAtBetween(userId, dayStart, dayEnd);
+        List<Task> createdToday     = taskRepository.findByUserIdAndCreatedAtBetween(userId, dayStart, dayEnd);
+        List<Task> updatedToday     = taskRepository.findByUserIdAndUpdatedAtBetween(userId, dayStart, dayEnd);
+
+        java.util.Map<String, Task> taskMap = new java.util.LinkedHashMap<>();
+        scheduledTasks.forEach(t -> taskMap.put(t.getId(), t));
+        dueTodayTasks .forEach(t -> taskMap.put(t.getId(), t));
+        completedToday.forEach(t -> taskMap.put(t.getId(), t));
+        createdToday  .forEach(t -> taskMap.put(t.getId(), t));
+        updatedToday  .forEach(t -> taskMap.put(t.getId(), t));  // tasks edited today are visible
+
+        List<Task> allTasks = new java.util.ArrayList<>(taskMap.values());
         int tasksTotal     = allTasks.size();
         int tasksDone      = (int) allTasks.stream()
                 .filter(t -> t.getStatus() == Task.TaskStatus.DONE

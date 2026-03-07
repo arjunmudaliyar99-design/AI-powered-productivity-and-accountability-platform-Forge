@@ -1,5 +1,6 @@
 package com.yourapp.scheduler;
 
+import com.yourapp.event.TaskCompletedEvent;
 import com.yourapp.model.Task;
 import com.yourapp.model.Task.TaskStatus;
 import com.yourapp.repository.TaskRepository;
@@ -8,10 +9,12 @@ import com.yourapp.service.GoalService;
 import com.yourapp.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -29,6 +32,7 @@ public class AutoCompleteScheduler {
     private final UserRepository     userRepository;
     private final NotificationService notificationService;
     private final GoalService        goalService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Scheduled(fixedRate = 60_000)
     @Transactional
@@ -54,6 +58,9 @@ public class AutoCompleteScheduler {
                 task.setCompletedAt(now);
                 task.setUpdatedAt(now);
                 taskRepository.save(task);
+
+                // Fire event so StreakService and PerformanceScore pick up this completion
+                eventPublisher.publishEvent(new TaskCompletedEvent(this, task.getUserId(), task.getId(), LocalDate.now()));
 
                 // Notify task owner
                 userRepository.findById(task.getUserId()).ifPresent(user ->

@@ -27,6 +27,7 @@ public class TaskService {
     private final NotificationService     notificationService;
     private final UserRepository          userRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final StreakService           streakService;
 
     public Task createTask(String userId, TaskRequest request) {
         // Validation
@@ -102,6 +103,14 @@ public class TaskService {
     public Task getTaskById(String userId, String taskId) {
         return taskRepository.findByIdAndUserId(taskId, userId)
                 .orElseThrow(() -> new IllegalArgumentException("Task not found"));
+    }
+
+    /** Mark a task's alarm as fired so it doesn't re-trigger. */
+    public Task markAlarmFired(String userId, String taskId) {
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new IllegalArgumentException("Task not found"));
+        task.setAlarmFired(true);
+        return taskRepository.save(task);
     }
 
     public Task updateTask(String userId, String taskId, TaskRequest request) {
@@ -273,6 +282,13 @@ public class TaskService {
         if (next == TaskStatus.IN_PROGRESS && prev != TaskStatus.IN_PROGRESS && task.getStartTime() == null) {
             task.setStartTime(LocalDateTime.now());
         }
+        // For recurring tasks: stamp today's status in dailyCompletions so each day
+        // has an independent record and the midnight reset doesn't lose history.
+        if (task.isRecurring()) {
+            String today = LocalDate.now().toString(); // "YYYY-MM-DD"
+            if (task.getDailyCompletions() == null) task.setDailyCompletions(new java.util.HashMap<>());
+            task.getDailyCompletions().put(today, next.name());
+        }
         task.setUpdatedAt(LocalDateTime.now());
         Task saved = taskRepository.save(task);
         boolean isDone = saved.getStatus() == TaskStatus.DONE || saved.getStatus() == TaskStatus.COMPLETED;
@@ -284,8 +300,18 @@ public class TaskService {
             }
         }
         if (isDone) {
-            LocalDate date = saved.getScheduledDate() != null ? saved.getScheduledDate() : LocalDate.now();
-            eventPublisher.publishEvent(new TaskCompletedEvent(this, saved.getUserId(), saved.getId(), date));
+            // Always use today — using scheduledDate (which can be in the past) would
+            // cause gap calculations in computeNewStreak to produce negative values,
+            // incorrectly resetting or inflating the streak.
+            eventPublisher.publishEvent(new TaskCompletedEvent(this, saved.getUserId(), saved.getId(), LocalDate.now()));
+        }
+        // If un-completing a task (DONE → PENDING), try to roll back today's streak increment.
+        if (!isDone && (prev == TaskStatus.DONE || prev == TaskStatus.COMPLETED)) {
+            try {
+                streakService.recordTaskUncompleted(saved.getUserId(), LocalDate.now(), taskRepository);
+            } catch (Exception ex) {
+                log.warn("Streak rollback failed for user {}: {}", saved.getUserId(), ex.getMessage());
+            }
         }
         return saved;
     }

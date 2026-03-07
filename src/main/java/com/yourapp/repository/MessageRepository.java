@@ -2,6 +2,7 @@ package com.yourapp.repository;
 
 import com.yourapp.model.Message;
 import org.springframework.data.mongodb.repository.MongoRepository;
+import org.springframework.data.mongodb.repository.Query;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -30,4 +31,10 @@ public interface MessageRepository extends MongoRepository<Message, String> {
 
     /** All messages for a task-specific discussion thread */
     List<Message> findByTaskIdOrderByCreatedAtAsc(String taskId);
+
+    /**
+     * Direct messages only (taskId is null) between two users — excludes task discussion messages.
+     */
+    @Query("{ $or: [ { senderId: ?0, recipientId: ?1, taskId: null }, { senderId: ?1, recipientId: ?0, taskId: null } ] }")
+    List<Message> findDirectMessagesBetween(String userId1, String userId2);
 }

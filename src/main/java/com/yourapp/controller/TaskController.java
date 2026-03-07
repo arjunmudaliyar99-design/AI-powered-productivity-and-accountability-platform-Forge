@@ -138,6 +138,15 @@ public class TaskController {
         return ResponseEntity.ok(ApiResponse.success("Status updated", updated));
     }
 
+    /** PATCH /api/tasks/{id}/alarm-fired -- mark an alarm as fired (client-side trigger) */
+    @PatchMapping("/{id}/alarm-fired")
+    public ResponseEntity<ApiResponse<Task>> markAlarmFired(
+            @AuthenticationPrincipal User user,
+            @PathVariable String id) {
+        Task saved = taskService.markAlarmFired(user.getId(), id);
+        return ResponseEntity.ok(ApiResponse.success("Alarm marked fired", saved));
+    }
+
     /** POST /api/tasks/{id}/collaborators — add a collaborator by email (resolves email→MongoDB ID) */
     @PostMapping("/{id}/collaborators")
     public ResponseEntity<ApiResponse<Task>> addCollaborator(
