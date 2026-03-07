@@ -916,6 +916,19 @@
         </div>
       </div>
 
+      <!-- App Update -->
+      <div class="settings-section" style="margin-top:1.25rem">
+        <h4 class="settings-section-title">&#x1F504; App Update</h4>
+        <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:0.75rem">
+          The app updates automatically in the background. Use this if you are not seeing the latest changes.
+        </p>
+        <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
+          <button class="btn-primary btn-sm" id="checkUpdateBtn" onclick="checkForUpdates()">&#x1F504; Check for Update</button>
+          <span id="updateStatusMsg" style="font-size:0.78rem;color:var(--text-muted)"></span>
+        </div>
+        <p style="font-size:0.75rem;color:var(--text-muted);margin-top:0.5rem">Current version: <code id="appVersionDisplay">checking...</code></p>
+      </div>
+
       <!-- Danger Zone -->
       <div class="settings-section danger-zone" style="margin-top:1.25rem">
         <h4 class="settings-section-title danger-title">&#x26A0;&#xFE0F; Danger Zone</h4>

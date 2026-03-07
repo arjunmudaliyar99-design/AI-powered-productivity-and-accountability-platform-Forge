@@ -258,8 +258,67 @@ window.addEventListener('load', async () => {
 });
 
 // ==========================================================================
-// VERSION POLLER — auto-detects new server deploys and refreshes the PWA
+// MANUAL UPDATE CHECK (called from Settings modal button)
 // ==========================================================================
+async function checkForUpdates() {
+  const btn    = document.getElementById('checkUpdateBtn');
+  const status = document.getElementById('updateStatusMsg');
+  const verEl  = document.getElementById('appVersionDisplay');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Checking...'; }
+  if (status) status.textContent = '';
+
+  try {
+    const res = await fetch('/health/version?_=' + Date.now(), {
+      cache: 'no-store',
+      headers: { 'Accept': 'application/json' }
+    });
+    if (!res.ok) throw new Error('Server error');
+    const { version } = await res.json();
+    if (verEl) verEl.textContent = version ? version.slice(-8) : 'unknown';
+
+    if (_knownAppVersion === null) _knownAppVersion = version;
+
+    if (version !== _knownAppVersion) {
+      if (status) status.textContent = '🆕 New version found — updating...';
+      _knownAppVersion = version;
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.update();
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+      }
+      setTimeout(() => {
+        if (!_swReloading) { _swReloading = true; window.location.reload(); }
+      }, 2000);
+    } else {
+      // Same version — but force SW update anyway to pick up any pending worker
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.update();
+        if (reg.waiting) {
+          if (status) status.textContent = '🆕 New version found — updating...';
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          setTimeout(() => {
+            if (!_swReloading) { _swReloading = true; window.location.reload(); }
+          }, 2000);
+        } else {
+          if (status) status.textContent = '✅ You are on the latest version!';
+          setTimeout(() => { if (status) status.textContent = ''; }, 4000);
+        }
+      } else {
+        if (status) status.textContent = '✅ You are on the latest version!';
+        setTimeout(() => { if (status) status.textContent = ''; }, 4000);
+      }
+    }
+  } catch (e) {
+    if (status) status.textContent = '❌ Could not reach server. Check your connection.';
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 Check for Update'; }
+  }
+}
+
+
 // Every 30s we hit /health/version directly with cache:'no-store'.
 // This request goes straight to the server bypassing both the SW cache and
 // the browser HTTP cache, so even a stale installed PWA receives the signal.
@@ -4338,6 +4397,9 @@ function openSettingsModal() {
   if (toneEl)  toneEl.value    = prefs.notifTone   || 'chime';
   _settingsNotifTimes = prefs.notifTimes && prefs.notifTimes.length ? [...prefs.notifTimes] : [prefs.dailySummaryTime || '08:00'];
   _renderSettingsNotifTimes();
+  // Show current known version in the update section
+  const verEl = document.getElementById('appVersionDisplay');
+  if (verEl) verEl.textContent = _knownAppVersion ? _knownAppVersion.slice(-8) : 'checking...';
   openModal('settingsModal');
 }
 
