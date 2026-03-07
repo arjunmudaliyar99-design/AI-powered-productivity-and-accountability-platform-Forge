@@ -170,23 +170,24 @@ async function registerServiceWorker() {
     // Check for updates every 5 minutes
     setInterval(() => registration.update(), 5 * 60 * 1000);
     
-    // Listen for new service worker waiting to activate
+    // Listen for new service worker — auto-apply update silently
     registration.addEventListener('updatefound', () => {
       const newWorker = registration.installing;
       if (!newWorker) return;
-      
       newWorker.addEventListener('statechange', () => {
         if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-          // New version available!
-          console.log('[SW] New version detected');
-          showUpdateNotification(registration);
+          // New version installed — skip waiting so it activates immediately.
+          // controllerchange listener will do a single page reload.
+          console.log('[SW] New version — applying update automatically');
+          newWorker.postMessage({ type: 'SKIP_WAITING' });
         }
       });
     });
-    
-    // If there's already a waiting SW, show notification immediately
+    // If a new SW is already waiting (e.g. user had the app open during deploy),
+    // apply it straight away.
     if (registration.waiting) {
-      showUpdateNotification(registration);
+      console.log('[SW] Waiting SW found — applying immediately');
+      registration.waiting.postMessage({ type: 'SKIP_WAITING' });
     }
   } catch (err) {
     console.warn('[SW] Registration failed:', err);
@@ -220,12 +221,16 @@ function showUpdateNotification(registration) {
   document.body.appendChild(banner);
 }
 
-// Reload when new service worker takes control — but only once, using a flag
+// Reload when new service worker takes control — but only once, using a flag.
+// _swReloading prevents any loop: it is module-level so it resets on reload,
+// but controllerchange only fires when the controller actually changes (not on every reload).
 let _swReloading = false;
 navigator.serviceWorker?.addEventListener('controllerchange', () => {
   if (_swReloading) return;
   _swReloading = true;
-  window.location.reload();
+  console.log('[SW] Controller changed — reloading for latest version');
+  // Brief delay so the SW activate/claim cycle completes cleanly
+  setTimeout(() => window.location.reload(), 400);
 });
 
 // Kick off push subscription once page is ready
