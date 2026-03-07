@@ -53,9 +53,19 @@ function showUpdateBanner(version) {
 // Register SW update check — runs on every page focus
 if ('serviceWorker' in navigator && window.location.port !== '5500') {
   navigator.serviceWorker.ready.then(reg => {
-    // Check for updates every 60 seconds and on window focus
-    setInterval(() => reg.update(), 60_000);
+    // Check for updates every 30 seconds
+    setInterval(() => reg.update(), 30_000);
+    // Fire when the browser tab regains focus (desktop)
     window.addEventListener('focus', () => reg.update());
+    // Fire when the user switches BACK to the installed PWA on their phone
+    // (covers both Android and iOS home-screen apps)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update();
+    });
+    // pageshow fires on iOS when the page is restored from bfcache
+    window.addEventListener('pageshow', e => {
+      if (e.persisted) reg.update();
+    });
   });
 }
 (function () {
