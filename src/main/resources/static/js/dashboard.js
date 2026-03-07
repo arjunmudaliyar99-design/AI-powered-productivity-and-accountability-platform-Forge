@@ -252,7 +252,65 @@ window.addEventListener('load', async () => {
     try { await Notification.requestPermission(); } catch (_) {}
   }
   initPushNotifications();
+  // Start polling server version — detects new deploys even when the old SW
+  // is still in control (fetch bypasses SW cache via cache:'no-store').
+  _startVersionPoller();
 });
+
+// ==========================================================================
+// VERSION POLLER — auto-detects new server deploys and refreshes the PWA
+// ==========================================================================
+// Every 30s we hit /health/version directly with cache:'no-store'.
+// This request goes straight to the server bypassing both the SW cache and
+// the browser HTTP cache, so even a stale installed PWA receives the signal.
+// When the version changes it means a new deploy happened → trigger SW update.
+let _knownAppVersion = null;
+async function _startVersionPoller() {
+  // Run once immediately, then every 30s
+  await _pollVersion();
+  setInterval(_pollVersion, 30_000);
+}
+
+async function _pollVersion() {
+  try {
+    const res = await fetch('/health/version?_=' + Date.now(), {
+      cache: 'no-store',
+      headers: { 'Accept': 'application/json' }
+    });
+    if (!res.ok) return;
+    const { version } = await res.json();
+    if (!version) return;
+
+    if (_knownAppVersion === null) {
+      // First call — just remember the current version
+      _knownAppVersion = version;
+      return;
+    }
+
+    if (version !== _knownAppVersion) {
+      console.log('[Version] New deploy detected:', _knownAppVersion, '→', version);
+      _knownAppVersion = version;
+      // Force the SW to fetch the new sw.js and activate immediately
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.update();
+        // If new SW is already waiting, skip the wait immediately
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+        // If not waiting yet, the updatefound listener will handle skipWaiting
+        // and controllerchange will reload the page
+      }
+      // Fallback reload after 4s in case SW update doesn't trigger controllerchange
+      setTimeout(() => {
+        if (!_swReloading) {
+          _swReloading = true;
+          window.location.reload();
+        }
+      }, 4000);
+    }
+  } catch (_) { /* network offline — silently skip */ }
+}
 
 
 // ---- State ----
